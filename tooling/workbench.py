@@ -965,7 +965,11 @@ class Workbench:
             # Take the nearest tag in the history: names and dates can both mislead.
             earlier = [(t, s) for t, s in tags if s != current and self.git.is_ancestor(s, current)]
             if not earlier:
-                raise WorkbenchError(f"no LKG tag is older than the current {name}")
+                raise WorkbenchError(
+                    f"no LKG tag is older than the current {name}. To undo the first sync, find the commit before it "
+                    f"with 'git log --first-parent {name}', then run 'git tag LKG-start <commit>' and "
+                    f"'rollback --tag LKG-start'."
+                )
             chosen = min(earlier, key=lambda pair: self.git.count(current, f"^{pair[1]}"))
         tag, target = chosen
         say(f"{name}: {self.git.out('log', '-1', '--format=%h %s', current)}")

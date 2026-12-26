@@ -1000,7 +1000,13 @@ class RollbackTest(ForkCase):
         self.assertEqual(self.sha("integration"), second)
 
     def test_no_earlier_tag(self) -> None:
-        self.assertIn("no LKG tag is older", self.fails("rollback", "--yes"))
+        before = self.sha("integration")
+        self.upstream({"app.txt": "2\n"})
+        self.ok("sync")
+        self.assertIn("git tag LKG-start <commit>", self.fails("rollback", "--yes"))
+        self.git("tag", "LKG-start", self.git("log", "--first-parent", "--format=%H", "-2", "integration").split()[1])
+        self.ok("rollback", "--tag", "LKG-start", "--yes")
+        self.assertEqual(self.sha("integration"), before)
 
 
 class StatusTest(ForkCase):

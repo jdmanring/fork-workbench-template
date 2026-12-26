@@ -38,7 +38,7 @@ Changes flow in one direction: upstream, `integration`, `develop`, `main`. NEVER
   git cherry-pick upstream-mirror..fix/thing
   ```
 
-- [ ] Write both drafts while the reasons are fresh. The file name is the branch name with `/` replaced by `-`:
+- [ ] Write both drafts while the reasons are fresh. Commit them on `integration`, like everything in `docs/fork/`, and merge that into `develop`. The file name is the branch name with `/` replaced by `-`:
 
   ```
   docs/fork/upstream/issue-drafts/fix-thing.md
@@ -94,7 +94,7 @@ workbench sync --abort       # or drops the attempt
 
 ## Keep patches applicable
 
-`workbench check` fetches upstream and tests every patch branch against it. It exits with status 1 if one needs work. Add `--write` to update the table in [pr-status.md](upstream/pr-status.md), or name branches to test only those.
+`workbench check` fetches upstream and tests every patch branch against it. It exits with status 1 if one needs work. Add `--write` to update the table in [pr-status.md](upstream/pr-status.md), with `integration` checked out, or name branches to test only those.
 
 | Finding | What to do |
 |---|---|
@@ -119,9 +119,10 @@ A patch that conflicts is left out, and the output names the patches it conflict
 - Base one patch on the other, if it needs it anyway.
 - Resolve the conflict once. `workbench build --resolve` stops at the first one. Commit the resolution in the worktree it names, and run `workbench build` again. Only the conflict resolution is taken over; any other change belongs in a patch branch. Git records resolutions and reuses them (`git help rerere`), in this clone only. Recording stays switched on for the whole clone after the first use.
 
-When the build is complete and its difference from `develop` is understood, `develop` can be replaced by it:
+When the build is complete, `develop` can be replaced by it. This drops everything that only `develop` has. So first look at each file in `git diff candidate develop`, and move what you need to a patch branch or to `integration`. Then:
 
 ```bash
+git branch develop-before-rebuild develop
 git switch develop && git reset --keep candidate
 ```
 
