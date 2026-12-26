@@ -11,6 +11,9 @@ What to do about each message of `python3 tooling/workbench.py`. Every failure e
 | `gate X failed` and `in the fork's own changes` | An upstream change broke the fork's code. Fix it in the worktree and use `--continue`. |
 | `upstream alone already fails at Y` | Fix or relax gate Y first. |
 | `changed tracked files` | The gate edits files, usually a lockfile. Use a command that only verifies. |
+| `made or checked out another commit` | The gate ran `git commit` or `git checkout`. Remove that from the command. |
+| `has commits that 'build' did not make` | Someone worked on `candidate`. Rename that branch, move the commits to patch branches, and build again. |
+| `this clone is shallow` | `git fetch --unshallow` |
 | `no result within N s` | The gate hung, or needs a higher `timeout`. |
 | `this merge deletes N of M files` | Inspect the worktree. Continue with `--continue --allow-deletions`, or drop it with `--abort`. |
 | `rewrote its history` | Compare with `git log --oneline --left-right upstream-mirror...upstream/main`. If the commits marked `<` are yours, someone committed to the mirror: move them to a patch branch. Otherwise ask upstream why, then use `--allow-rewrite`. |
@@ -35,7 +38,7 @@ git push --force-with-lease origin upstream-mirror
 
 - [ ] Open the run linked from the issue and find the job that failed.
 - [ ] `gates`: run `python3 tooling/workbench.py sync` in a clone, and go on with the first table. Publish with `sync --continue --push`.
-- [ ] `publish`: the token has expired or lacks a permission, or `integration` moved during the run. In the last case the next run succeeds.
+- [ ] `publish`: the token has expired or lacks a permission, or `integration` moved during the run. In the last case the next run succeeds. If it says `changes protected files, which no sync does`, treat the upstream commits as hostile until you know why.
 - [ ] `patches`: upstream could not be fetched. Patches that need work do not fail this job.
 
 The issue closes itself after the next run that succeeds.

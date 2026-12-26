@@ -2,7 +2,8 @@ name: Sync upstream
 
 # Setup, all in the settings of the fork on GitHub (docs/fork/guide.md explains each):
 #   variable UPSTREAM_URL   the project that was forked; without it nothing here runs
-#   secret SYNC_TOKEN       a token for this repository that may write contents and workflows
+#   environment "sync"      restricted to the default branch, with the secret SYNC_TOKEN:
+#                           a token for this repository that may write contents and workflows
 #   default branch          a branch that has this file, as GitHub runs schedules only from there
 
 on:
@@ -59,17 +60,18 @@ jobs:
           path: ${{ runner.temp }}/sync.bundle
           retention-days: 7
 
-  # Holds the token, and runs nothing that came from upstream.
+  # Holds the token, and runs nothing that came from upstream. It uses the script of the default
+  # branch, which a person merged, and not that of integration, which the job above can write to.
   publish:
     needs: gates
     if: needs.gates.outputs.changed == 'true'
     runs-on: ubuntu-latest
+    environment: sync
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: integration
           fetch-depth: 0
           token: ${{ secrets.SYNC_TOKEN || github.token }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

@@ -56,6 +56,7 @@ A **gate** is a shell command from `workbench.toml`, such as a build or a test r
 | Upstream changes a file that belongs to the fork | The fork's version is kept, and the output names the file. |
 | Upstream deletes much of its tree, or rewrites its history | The sync stops and asks for consent. |
 | A gate edits tracked files, as `npm install` does to a lockfile | The gate counts as failed. |
+| A gate makes a commit | The gate counts as failed. Only the commit that was checked is promoted. |
 | A gate is skipped | No last-known-good tag is made. |
 | Two patches break a gate only in combination | `build` bisects to the patch that introduced the failure. |
 | Upstream merged a patch as a squash or a rebase | `check` recognizes it by content and says that the branch can go. |
@@ -72,6 +73,7 @@ A **gate** is a shell command from `workbench.toml`, such as a build or a test r
 - GitHub is assumed only by the workflow file. The script works with any Git host.
 - Conflict resolutions are recorded in the clone where they were made. CI does not have them.
 - A clean merge in `check` means that the text applies. Only `check --ready` runs the gates on it.
+- Gates run upstream's code. On your own machine it has your permissions, as with any build of upstream.
 - Windows is untested.
 
 ## Documentation

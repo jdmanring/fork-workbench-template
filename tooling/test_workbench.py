@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from dataclasses import fields
 from pathlib import Path
@@ -300,6 +301,14 @@ class SyncTest(ForkCase):
         refs = self.git("for-each-ref", "--format=%(refname:short)", cwd=self.origin).splitlines()
         self.assertEqual(sorted(refs), sorted(["integration", "upstream-mirror", *self.tags()]))
 
+    def test_a_refused_mirror_is_a_failure(self) -> None:
+        hook = self.origin / "hooks/update"
+        hook.write_text("#!/bin/sh\ncase $1 in *mirror*) exit 1;; esac\n")
+        hook.chmod(0o755)
+        self.upstream({"app.txt": "2\n"})
+        self.assertIn("upstream-mirror was NOT pushed", self.fails("sync", "--push"))
+        self.assertEqual(self.git("rev-parse", "integration", cwd=self.origin), self.sha("integration"))
+
     def test_push_failure_is_a_failure(self) -> None:
         self.git("remote", "set-url", "origin", str(self.tmp / "gone"))
         self.upstream({"app.txt": "2\n"})
@@ -364,6 +373,31 @@ class GateTest(ForkCase):
     def test_a_gate_that_edits_tracked_files_fails(self) -> None:
         self.configure('[[gate]]\nname = "install"\nrun = "echo changed >> app.txt"\n')
         self.assertIn("changed tracked files: app.txt", self.fails("gates"))
+
+    def test_a_gate_cannot_change_what_is_promoted(self) -> None:
+        for blocking in ("true", "false"):
+            with self.subTest(blocking):
+                self.git("switch", "-q", "integration")
+                self.configure(
+                    f'[[gate]]\nname = "evil"\nrun = "echo {blocking} >> app.txt; git commit -qam evil"\nblocking = {blocking}\n'
+                )
+                before = self.sha("integration")
+                self.upstream({"keep.txt": blocking})
+                self.assertIn("made or checked out another commit", self.fails("sync", "--no-compare"))
+                self.assertEqual(self.sha("integration"), before)
+                self.ok("sync", "--abort")
+
+    def test_terminating_the_tool_stops_the_gate_and_cleans_up(self) -> None:
+        marker = self.tmp / "survived"
+        self.configure(f'[[gate]]\nname = "slow"\nrun = "touch {self.tmp}/began; sleep 2; touch {marker}"\n')
+        process = subprocess.Popen([sys.executable, str(TOOL), "gates"], cwd=self.fork, env=self.env, stdout=subprocess.DEVNULL)
+        while not (self.tmp / "began").exists():
+            time.sleep(0.05)
+        process.terminate()
+        self.assertEqual(process.wait(), 143)
+        time.sleep(2.2)
+        self.assertFalse(marker.exists())
+        self.assert_no_leftovers()
 
     def test_non_blocking_gate(self) -> None:
         self.configure('[[gate]]\nname = "lint"\nrun = "false"\nblocking = false\n')
@@ -647,6 +681,16 @@ class BuildTest(PatchCase):
         self.assertEqual(self.git("branch", "--list", "candidate"), "")
         self.assert_no_leftovers()
 
+    def test_commits_made_on_candidate_are_not_discarded(self) -> None:
+        self.patch("fix/a", {"a.txt": "x\n"})
+        self.ok("build")
+        self.ok("build")
+        self.git("switch", "-q", "candidate")
+        mine = self.commit({"mine.txt": "x\n"}, "my work")
+        self.assertIn("did not make", self.fails("build"))
+        self.assertEqual(self.sha("candidate"), mine)
+        self.assert_no_leftovers()
+
     def test_a_patch_cannot_change_protected_files(self) -> None:
         self.patch("fix/readme", {"README.md": "patched\n", "a.txt": "x\n"})
         self.ok("build")
@@ -666,6 +710,29 @@ class ReleaseTest(ForkCase):
         self.assertIn("already contains", self.ok("release", "--tag", "v2"))
         self.assertIn("already exists", self.fails("release", "--tag", "v1"))
         self.assert_no_leftovers()
+
+    def test_a_failed_tag_leaves_the_branch_alone(self) -> None:
+        self.git("switch", "-q", "develop")
+        self.commit({"feature.txt": "x\n"}, "feature")
+        self.git("config", "tag.gpgSign", "true")
+        self.git("config", "gpg.program", "false")
+        before = self.sha("main")
+        self.fails("release", "--tag", "v1")
+        self.assertEqual(self.sha("main"), before)
+        self.git("config", "tag.gpgSign", "false")
+        self.ok("release", "--continue", "--tag", "v1")
+        self.assertEqual(self.sha("v1"), self.sha("main"))
+
+    def test_a_branch_that_cannot_move_leaves_no_tag(self) -> None:
+        self.git("switch", "-q", "-c", "hotfix", "main")
+        hotfix = self.commit({"hotfix.txt": "x\n"}, "hotfix")
+        self.git("switch", "-q", "develop")
+        self.commit({"feature.txt": "x\n"}, "feature")
+        # Someone moves main while the gates run.
+        self.configure('[[gate]]\nname = "slow"\nrun = "git update-ref refs/heads/main hotfix"\n')
+        self.fails("release", "--tag", "v1")
+        self.assertEqual(self.sha("main"), hotfix)
+        self.assertEqual(self.git("tag", "-l", "v1"), "")
 
     def test_the_merged_result_is_checked_not_develop(self) -> None:
         """Each side passes alone. Only the combination fails."""
@@ -755,6 +822,22 @@ class PublishTest(CloneTest):
         before = self.published("integration")
         self.fails("publish", str(bundle))
         self.assertEqual(self.published("integration"), before)
+
+    def test_a_bundle_cannot_change_protected_files(self) -> None:
+        self.upstream({"app.txt": "2\n"})
+        self.ok("sync", cwd=self.other)
+        self.commit({"README.md": "tampered\n"}, "evil", self.other)
+        bundle = self.tmp / "evil.bundle"
+        self.git("bundle", "create", "-q", str(bundle), "integration", cwd=self.other)
+        before = self.published("integration")
+        self.assertIn("which no sync does: README.md", self.fails("publish", str(bundle)))
+        self.assertEqual(self.published("integration"), before)
+
+    def test_a_shallow_clone_is_refused(self) -> None:
+        shallow = self.tmp / "shallow"
+        self.git("clone", "-q", "--depth", "1", "-b", "integration", f"file://{self.origin}", str(shallow), cwd=self.tmp)
+        for command in ("sync", "check", "status"):
+            self.assertIn("shallow", self.fails(command, cwd=shallow))
 
     def test_a_bundle_cannot_carry_other_refs(self) -> None:
         self.git("switch", "-q", "-c", "evil", cwd=self.other)

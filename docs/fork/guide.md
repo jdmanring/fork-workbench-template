@@ -109,13 +109,13 @@ After rebasing a patch, `develop` still has the old version of it. `workbench bu
 
 ## Rebuild from the patches
 
-`workbench build` starts from `integration`, merges the patch branches one at a time, runs the gates, and moves `candidate` to the result. It never changes `develop`, but reports how `develop` differs. A difference is work that is in no patch branch, or a patch that is outdated on one side.
+`workbench build` starts from `integration`, merges the patch branches one at a time, runs the gates, and moves `candidate` to the result. It refuses to replace a `candidate` that has commits of yours. It never changes `develop`, but reports how `develop` differs. A difference is work that is in no patch branch, or a patch that is outdated on one side.
 
 A patch that conflicts is left out, and the output names the patches it conflicts with. There are three ways to deal with that:
 
 - Put them in a working order with `order` in the settings.
 - Base one patch on the other, if it needs it anyway.
-- Resolve the conflict once. `workbench build --resolve` stops at the first one. Commit the resolution in the worktree it names, and run `workbench build` again. Git records resolutions and reuses them (`git help rerere`), in this clone only. Recording stays switched on for the whole clone after the first use.
+- Resolve the conflict once. `workbench build --resolve` stops at the first one. Commit the resolution in the worktree it names, and run `workbench build` again. Only the conflict resolution is taken over; any other change belongs in a patch branch. Git records resolutions and reuses them (`git help rerere`), in this clone only. Recording stays switched on for the whole clone after the first use.
 
 When the build is complete and its difference from `develop` is understood, `develop` can be replaced by it:
 
@@ -193,13 +193,15 @@ The next sync merges the same upstream commits again. Add a gate that catches th
 `.github/workflows/sync-upstream.yml` syncs every night, checks the patches, and opens an issue when something fails.
 
 - [ ] Set the repository variable `UPSTREAM_URL` to the address of upstream. Nothing runs without it.
-- [ ] Add the secret `SYNC_TOKEN`: a fine-grained token for this repository only, with write access to Contents and Workflows. The built-in token cannot push a sync in which upstream changed a workflow.
 - [ ] Make `develop` the default branch. GitHub runs schedules from the default branch only.
+- [ ] Create an environment named `sync` and restrict it to the branch `develop`. Add the secret `SYNC_TOKEN` to it, not to the repository: a fine-grained token for this repository only, with write access to Contents and Workflows. The built-in token cannot push a sync in which upstream changed a workflow.
 - [ ] Enable Actions and Issues. GitHub disables both in a new fork.
 - [ ] Add the steps that install the toolchain to the `gates` job.
 - [ ] Start it once by hand and read the log: `gh workflow run sync-upstream.yml`
 
 The `gates` job runs upstream's code and holds no token that can write. It saves the result with `sync --bundle FILE`. The `publish` job holds the token, runs none of upstream's code, and pushes that file with `workbench publish FILE`. Keep it that way when you change the workflow.
+
+Upstream's own workflows reach `integration` and can read secrets of the repository when they run there. That is why the token belongs in the environment. Read changes under `.github/workflows/` before you merge `integration` into `develop`, or add that directory to `protected`.
 
 GitHub disables the schedule of a public repository after 60 days without activity in it.
 

@@ -326,6 +326,7 @@ def draft_problems(text: str, sections: Sequence[str]) -> list[str]:
     return problems
 
 
+BUILT_REF = "refs/workbench/candidate"  # What the last build made, to notice commits added by hand.
 STATUS_BEGIN = "<!-- workbench check: begin, generated -->"
 STATUS_END = "<!-- workbench check: end -->"
 
@@ -346,6 +347,8 @@ class Workbench:
         if found.returncode != 0:
             raise WorkbenchError(f"{start} is not inside a Git working tree")
         root = Path(found.stdout.rstrip("\n"))
+        if Git(root).out("rev-parse", "--is-shallow-repository") == "true":
+            raise WorkbenchError("this clone is shallow, so its history cannot be compared: git fetch --unshallow")
         path = root / CONFIG_NAME
         if not path.is_file():
             raise WorkbenchError(f"{path} not found")
@@ -436,6 +439,7 @@ class Workbench:
     def run_gates(self, tree: Git, skip: Sequence[str] = (), stop_after: str | None = None) -> GateReport:
         """Run the gates in order, stopping at the first blocking failure."""
         report = GateReport()
+        head = tree.out("rev-parse", "HEAD")
         for gate in self.config.gates:
             if gate.name in skip:
                 say(f"-- gate {gate.name}: SKIPPED")
@@ -449,6 +453,12 @@ class Workbench:
                 # pass on a tree that differs from the commit being promoted.
                 problem = "changed tracked files: " + ", ".join(c[3:] for c in changed[:5])
                 tree.run("reset", "--hard", "--quiet", quiet_hooks=True)
+            if tree.out("rev-parse", "HEAD") != head:
+                # What the gates checked and what would be promoted must be the same commit.
+                tree.run("reset", "--hard", "--quiet", head, quiet_hooks=True)
+                say(f"-- gate {gate.name}: FAILED: it made or checked out another commit")
+                report.failed = gate.name
+                break
             took = f"{time.monotonic() - began:.1f}s"
             if problem is None:
                 say(f"-- gate {gate.name}: passed in {took}")
@@ -523,11 +533,9 @@ class Workbench:
             self.move_branch(c.branches.mirror, target, mirror)
         if self.git.is_ancestor(target, integration):
             say(f"{c.branches.integration} already contains upstream {self.git.short(target)}.")
-            if args.push:
-                self.push_mirror()
             if args.bundle:
                 self.write_bundle(args.bundle, None)
-            return 0
+            return self.push_mirror() if args.push else 0
 
         count = self.git.count(target, f"^{integration}")
         say(f"Merging {plural(count, 'upstream commit')} up to {self.git.short(target)}")
@@ -557,18 +565,18 @@ class Workbench:
             if not args.no_compare:
                 self.explain_failure(report.failed, target, args.skip)
             raise WorkbenchError(staged.failure_help(report.failed))
-        head = staged.promote(integration)
+        tag = None if report.skipped else self.known_good_name()
+        head = staged.promote(integration, tag, f"Last known good\n\nUpstream: {target}\nGates {report.summary()}")
         say(f"{c.branches.integration} is now {self.git.short(head)} ({report.summary()})")
-        tag = None
-        if report.skipped:
-            warn("no LKG tag was made, because a gate was skipped")
+        if tag:
+            say(f"Tagged {tag}")
         else:
-            tag = self.tag_known_good(head, target, report)
-        if args.push:
-            self.push(c.branches.integration, tag)
-            self.push_mirror()
+            warn("no LKG tag was made, because a gate was skipped")
         if args.bundle:
             self.write_bundle(args.bundle, tag)
+        if args.push:
+            self.push(c.branches.integration, tag)
+            return self.push_mirror()
         return 0
 
     def guard_deletions(self, staged: Staged, before: str) -> None:
@@ -594,14 +602,12 @@ class Workbench:
         else:
             say(f"RESULT: {gate} passes on unmodified upstream. The cause is in the fork's own changes.")
 
-    def tag_known_good(self, commit: str, upstream: str, report: GateReport) -> str:
+    def known_good_name(self) -> str:
         stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
         tag, number = f"LKG-{stamp}", 1
         while self.git.commit(f"refs/tags/{tag}"):
             number += 1
             tag = f"LKG-{stamp}-{number}"
-        self.git.run("tag", "-a", tag, commit, "-m", f"Last known good\n\nUpstream: {upstream}\nGates {report.summary()}")
-        say(f"Tagged {tag}")
         return tag
 
     def push(self, branch: str, tag: str | None) -> None:
@@ -609,18 +615,18 @@ class Workbench:
         self.git.run("push", "--atomic", self.config.origin_remote, *refs)
         say(f"Pushed {branch}" + (f" and {tag}" if tag else ""))
 
-    def push_mirror(self) -> None:
-        """Contribution branches start from the published mirror, so it has to follow.
-        A token without the workflow scope cannot push upstream's workflow changes;
-        that must not undo a sync that is already published."""
+    def push_mirror(self) -> int:
+        """Patches start from the published mirror, so it has to follow. It is pushed on its
+        own, because a token without the workflow permission may push only the rest."""
         mirror = self.config.branches.mirror
         result = self.git.run(
             "push", "--force-with-lease", self.config.origin_remote, f"refs/heads/{mirror}", check=False
         )
         if result.returncode == 0:
             say(f"Pushed {mirror}")
-        else:
-            warn(f"{mirror} was NOT pushed, so the copy on {self.config.origin_remote} is stale:\n{result.stderr.strip()}")
+            return 0
+        warn(f"{mirror} was NOT pushed, so the copy on {self.config.origin_remote} is stale:\n{result.stderr.strip()}")
+        return 1
 
     def write_bundle(self, path: Path, tag: str | None) -> None:
         """Save what a push would send. The gates run upstream's code, so in CI they should
@@ -649,6 +655,12 @@ class Workbench:
         for ref, sha in refs.items():
             if not ref.startswith("refs/tags/LKG-") or self.git.commit(sha) != integration:
                 raise WorkbenchError(f"{path} holds an unexpected ref: {ref}")
+        published = self.git.commit(f"refs/remotes/{origin}/{b.integration}")
+        if integration and published and self.config.protected:
+            # A sync never changes these. If they differ, code run by a gate tampered with the result.
+            changed = self.git.paths("diff", "--name-only", "-z", published, integration, "--", *self.config.protected)
+            if changed:
+                raise WorkbenchError(f"{path} changes protected files, which no sync does: {', '.join(changed)}")
         if integration:
             # No force: origin refuses if integration moved after the gates ran.
             tags = [f"{sha}:{ref}" for ref, sha in refs.items()]
@@ -822,9 +834,16 @@ class Workbench:
             # Left by --resolve. The resolution is recorded, so the work here is repeated.
             if staged.path.is_dir() and staged.tree.tracked_changes():
                 raise WorkbenchError(f"{staged.path} has uncommitted work. Commit it there, or use 'build --abort'.")
+            say(f"Starting again. Only the conflict resolution is reused from {self.git.short(staged.branch)}, "
+                f"the last commit in {staged.path}.")
             staged.remove()
         base = self.require(b.integration)
         old = self.git.branch(b.candidate)
+        if old and old != self.git.commit(BUILT_REF):
+            raise WorkbenchError(
+                f"{b.candidate} has commits that 'build' did not make. Move them to a branch of their own, "
+                f"then delete {b.candidate}: git branch -m {b.candidate} <new name>"
+            )
         merged: list[tuple[str, str, str]] = []  # Branch, its commit, and the merge of it.
         left_out: list[str] = []
         staged.start(base)
@@ -853,6 +872,7 @@ class Workbench:
                 raise WorkbenchError(f"gate {report.failed} failed. {b.candidate} was not touched.")
             head = staged.require_head()
             self.move_branch(b.candidate, head, old)
+            self.git.run("update-ref", BUILT_REF, head)
         except StoppedForUser:
             raise
         except BaseException:
@@ -934,8 +954,7 @@ class Workbench:
         report = self.run_gates(staged.tree)
         if report.failed:
             raise WorkbenchError(staged.failure_help(report.failed))
-        head = staged.promote(base)
-        self.git.run("tag", "-a", tag, head, "-m", f"Release {tag}\n\nGates {report.summary()}")
+        head = staged.promote(base, tag, f"Release {tag}\n\nGates {report.summary()}")
         say(f"{b.release} is now {self.git.short(head)}, tagged {tag} ({report.summary()})")
         if args.push:
             self.push(b.release, tag)
@@ -1048,8 +1067,9 @@ class Staged:
         if not self.exists():
             say(f"No {self.operation} is in progress.")
             return 0
+        last = self.git.short(self.branch)
         self.remove()
-        say(f"Dropped the waiting {self.operation}. {self.target} was not touched.")
+        say(f"Dropped the waiting {self.operation}, last commit {last}. {self.target} was not touched.")
         return 0
 
     def start(self, base: str) -> None:
@@ -1095,9 +1115,17 @@ class Staged:
             raise WorkbenchError(f"{self.path} is no longer on {self.branch}; check that branch out there")
         return head
 
-    def promote(self, base: str) -> str:
+    def promote(self, base: str, tag: str | None, message: str) -> str:
+        """Tag the staged commit and move the target to it: both, or neither."""
         head = self.require_head()
-        self.bench.move_branch(self.target, head, base)
+        if tag:
+            self.git.run("tag", "-a", tag, head, "-m", message)
+        try:
+            self.bench.move_branch(self.target, head, base)
+        except BaseException:
+            if tag:
+                self.git.run("tag", "-d", tag)
+            raise
         self.remove()
         return head
 
@@ -1406,6 +1434,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(errors="backslashreplace")  # A file name need not be valid text.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # Run the cleanup, and stop a running gate.
     args = make_parser().parse_args(argv)
     try:
         return dispatch(args)
