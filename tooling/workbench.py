@@ -614,7 +614,8 @@ class Workbench:
         with self.temporary_checkout(target) as tree:
             report = self.run_gates(tree, skip, stop_after=gate)
         if report.failed == gate:
-            say(f"RESULT: {gate} also fails on unmodified upstream. The cause is upstream.")
+            say(f"RESULT: {gate} also fails on unmodified upstream, so upstream or the setup of this machine has a problem. "
+                "Compare the two outputs: a failure that only the first one has comes from the fork.")
         elif report.failed:
             say(f"RESULT: upstream alone already fails at {report.failed}, so {gate} could not be compared.")
         else:

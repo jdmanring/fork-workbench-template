@@ -55,7 +55,7 @@ A **gate** is a shell command from `workbench.toml`, such as a build or a test r
 
 | Situation | What happens |
 |---|---|
-| A gate fails after a sync | `integration` does not move. The gate runs again on plain upstream, and the output says whether upstream or the fork is the cause. |
+| A gate fails after a sync | `integration` does not move. The gate runs again on plain upstream, to show whether the failure is there without the fork too. |
 | A merge conflicts | It waits in a separate worktree. Resolve it there and run `sync --continue`; the gates still have to pass. |
 | Upstream changes a file that belongs to the fork | The fork's version is kept, and the output names the file. |
 | Upstream deletes much of its tree, or rewrites its history | The sync stops and asks for consent. |

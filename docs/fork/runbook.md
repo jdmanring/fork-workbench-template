@@ -7,7 +7,7 @@ What to do about each message of `python3 tooling/workbench.py`. Every failure e
 | Message | Do this |
 |---|---|
 | `N files in conflict` | Go to the worktree named. Resolve, `git add`, `git commit`. Then run the command with `--continue`. |
-| `gate X failed` and `The cause is upstream` | Report it upstream. To go on meanwhile, commit a small fix in the worktree and use `--continue`, or `--abort` and use `sync --to <last good commit>`. |
+| `gate X failed` and `also fails on unmodified upstream` | First rule out this machine: a missing package or tool fails on both sides too. Compare the two outputs, as a failure of the fork can hide among the others. If upstream is the cause, report it there. To go on meanwhile, commit a small fix in the worktree and use `--continue`, or `--abort` and use `sync --to <last good commit>`. |
 | `gate X failed` and `in the fork's own changes` | An upstream change broke the fork's code. Fix it in the worktree and use `--continue`. |
 | `upstream alone already fails at Y` | Fix or relax gate Y first. |
 | `changed tracked files` | The gate edits files, usually a lockfile. Use a command that only verifies. |

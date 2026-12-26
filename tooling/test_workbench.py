@@ -184,7 +184,7 @@ class SyncTest(ForkCase):
         before = self.sha("integration")
         self.upstream({"broken-test": "x\n"})
         output = self.fails("sync")
-        self.assertIn("The cause is upstream", output)
+        self.assertIn("also fails on unmodified upstream", output)
         self.assertEqual(self.sha("integration"), before)
         self.assertEqual(self.tags(), [])
 
@@ -1038,7 +1038,7 @@ class DocsTest(unittest.TestCase):
             for target, anchor in re.findall(r"\]\((?!https?:)([^)#]+)#?([^)]*)", page.read_text(encoding="utf-8")):
                 self.assertTrue((page.parent / target).exists(), f"{page.name}: {target}")
                 if anchor:
-                    headings = re.findall(r"^#+ (.+)$", (page.parent / target).read_text(encoding="utf-8"), re.M)
+                    headings = re.findall(r"^#+ (.+)$", (page.parent / target).read_text(encoding="utf-8"), re.MULTILINE)
                     self.assertIn(anchor, [re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-") for h in headings])
 
     def test_the_example_draft_has_the_default_sections_and_is_not_ready(self) -> None:
