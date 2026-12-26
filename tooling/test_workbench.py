@@ -203,6 +203,14 @@ class SyncTest(ForkCase):
         self.assertEqual(len(self.tags()), 1)
         self.assert_no_leftovers()
 
+    def test_a_failed_gate_moves_no_branch_of_the_user(self) -> None:
+        self.configure("[[gate]]\nname = \"other\"\nrun = \"git checkout --quiet --detach workbench/sync~1 && false\"\n")
+        self.upstream({"app.txt": "2\n"})
+        develop = self.sha("develop")
+        self.fails("sync", "--no-compare")
+        self.assertEqual(self.sha("develop"), develop)
+        self.assertEqual(len(self.tags()), 0)
+
     def test_a_gate_cannot_pass_on_a_file_that_was_never_added(self) -> None:
         self.configure(CONFIG.replace("test ! -e broken-test", "test -e marker"))
         self.upstream({"app.txt": "2\n"})

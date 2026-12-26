@@ -460,6 +460,7 @@ class Workbench:
         """Run the gates in order, stopping at the first blocking failure."""
         report = GateReport()
         head = tree.out("rev-parse", "HEAD")
+        onto = tree.run("symbolic-ref", "--quiet", "--short", "HEAD", check=False).stdout.strip() or None
         dirty = tree.leftovers()
         if dirty:
             # A file the user made and did not commit would let a gate pass on what would not be promoted.
@@ -479,9 +480,14 @@ class Workbench:
                 # pass on a tree that differs from the commit being promoted.
                 problem = "changed tracked files: " + ", ".join(c[3:] for c in changed[:5])
                 tree.run("reset", "--hard", "--quiet", quiet_hooks=True)
-            if tree.out("rev-parse", "HEAD") != head:
-                # What the gates checked and what would be promoted must be the same commit.
+            if tree.out("rev-parse", "HEAD") != head or (
+                tree.run("symbolic-ref", "--quiet", "--short", "HEAD", check=False).stdout.strip() or None
+            ) != onto:
+                # What the gates checked and what would be promoted must be the same commit, and a gate
+                # that checked out a branch must not take that branch with it when the checkout is reset.
                 tree.run("reset", "--hard", "--quiet", head, quiet_hooks=True)
+                if onto:
+                    tree.run("symbolic-ref", "HEAD", f"refs/heads/{onto}", quiet_hooks=True)
                 say(f"-- gate {gate.name}: FAILED: it made or checked out another commit")
                 report.failed = gate.name
                 break
