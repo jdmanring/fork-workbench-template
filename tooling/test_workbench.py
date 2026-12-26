@@ -650,6 +650,110 @@ class BuildTest(PatchCase):
         self.assertEqual(self.show("candidate:a.txt"), "x")
 
 
+class ReleaseTest(ForkCase):
+    def test_release(self) -> None:
+        self.git("switch", "-q", "develop")
+        self.commit({"feature.txt": "x\n"}, "feature")
+        self.ok("release", "--tag", "v1", "--push")
+        self.assertEqual(self.show("main:feature.txt"), "x")
+        self.assertEqual(self.sha("v1"), self.sha("main"))
+        self.assertEqual(self.git("log", "-1", "--format=%s", "main"), "Release v1")
+        self.assertEqual(self.git("rev-parse", "main", cwd=self.origin), self.sha("main"))
+        self.assertIn("already contains", self.ok("release", "--tag", "v2"))
+        self.assertIn("already exists", self.fails("release", "--tag", "v1"))
+        self.assert_no_leftovers()
+
+    def test_the_merged_result_is_checked_not_develop(self) -> None:
+        """Each side passes alone. Only the combination fails."""
+        self.configure(CONFIG.replace("! -e broken-test", "! -e a.txt -o ! -e b.txt"))
+        self.git("branch", "-f", "develop", "integration")
+        self.git("switch", "-q", "main")
+        before = self.commit({"a.txt": "hotfix\n"}, "hotfix")
+        self.git("switch", "-q", "develop")
+        self.commit({"b.txt": "feature\n"}, "feature")
+        self.ok("gates", "develop")
+        self.assertIn("gate test failed", self.fails("release"))
+        self.assertEqual(self.sha("main"), before)
+        self.commit({"b.txt": None}, "repair", self.staged("release"))
+        self.ok("release", "--continue")
+        self.assertEqual(self.show("main:a.txt"), "hotfix")
+
+
+class CloneTest(ForkCase):
+    """A second clone, as CI or another machine has it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.git("push", "-q", "origin", "integration", "develop", "upstream-mirror", "main")
+        self.other = self.tmp / "other"
+        self.git("clone", "-q", "-b", "integration", str(self.origin), str(self.other), cwd=self.tmp)
+        self.git("remote", "add", "upstream", str(self.up), cwd=self.other)
+
+    def test_sync_in_a_fresh_clone(self) -> None:
+        new = self.upstream({"app.txt": "2\n"})
+        self.ok("sync", "--push", cwd=self.other)
+        self.assertEqual(self.git("rev-parse", "upstream-mirror", cwd=self.origin), new)
+        self.assertEqual(self.git("show", "integration:app.txt", cwd=self.origin), "2")
+
+    def test_rewritten_upstream_is_noticed_in_a_fresh_clone(self) -> None:
+        self.git("commit", "-q", "--amend", "-m", "rewritten", cwd=self.up)
+        self.assertIn("rewrote its history", self.fails("sync", cwd=self.other))
+
+    def test_a_push_that_cannot_succeed_stops_before_the_gates(self) -> None:
+        self.upstream({"app.txt": "2\n"})
+        self.ok("sync", "--push", cwd=self.other)
+        output = self.fails("sync", "--push")
+        self.assertIn("that this clone lacks", output)
+        self.assertNotIn("-- gate", output)
+
+
+class InitTest(ForkCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.new = self.tmp / "new"
+
+    def clone(self) -> None:
+        self.git("clone", "-q", str(self.up), str(self.new), cwd=self.tmp)
+
+    def test_init_then_sync(self) -> None:
+        self.upstream({"package.json": '{"scripts": {"test": "true"}}', "package-lock.json": "{}", "go.mod": "module x\n"})
+        self.clone()
+        output = self.ok("init", "--upstream", str(self.up), cwd=self.new)
+        self.assertIn("Gates: node-install, node-test, go-build, go-vet, go-test", output)
+        self.assertEqual(self.git("branch", "--show-current", cwd=self.new), "main")
+        self.git("switch", "-q", "integration", cwd=self.new)
+        self.assertTrue((self.new / "docs/fork/README.md").is_file())
+        config = self.new / "workbench.toml"
+        config.write_text(config.read_text().split("[[gate]]")[0] + '[[gate]]\nname = "a"\nrun = "true"\n')
+        self.git("commit", "-qam", "gates", cwd=self.new)
+        self.upstream({"app.txt": "2\n"})
+        self.ok("sync", cwd=self.new)
+        self.assertIn("already set up", self.fails("init", cwd=self.new))
+
+    def test_unrecognized_project_gets_no_pretend_gate(self) -> None:
+        self.clone()
+        self.assertIn("none recognized", self.ok("init", "--upstream", str(self.up), cwd=self.new))
+        self.git("switch", "-q", "integration", cwd=self.new)
+        self.assertIn("no gates are configured", self.fails("gates", cwd=self.new))
+
+    def test_follows_the_default_branch_of_upstream(self) -> None:
+        self.git("switch", "-q", "-c", "dev", cwd=self.up)
+        self.clone()
+        self.assertIn("upstream/dev", self.ok("init", "--upstream", str(self.up), cwd=self.new))
+
+    def test_nothing_changes_on_error(self) -> None:
+        self.upstream({"workbench.toml": "theirs\n"})
+        self.clone()
+        self.assertIn("--upstream URL", self.fails("init", cwd=self.new))
+        self.fails("init", "--upstream", str(self.tmp / "gone"), cwd=self.new)
+        self.assertEqual(self.git("remote", cwd=self.new), "origin")
+        self.assertIn("would overwrite", self.fails("init", "--upstream", str(self.up), cwd=self.new))
+        self.assertEqual(self.git("branch", "--format=%(refname:short)", cwd=self.new), "main")
+
+    def test_refuses_to_run_in_the_template(self) -> None:
+        self.assertIn("template itself", self.fails("init", cwd=TOOL.parent))
+
+
 class RollbackTest(ForkCase):
     def sync_twice(self) -> tuple[str, str]:
         self.upstream({"app.txt": "2\n"})

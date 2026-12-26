@@ -2,11 +2,13 @@
 """Maintain a fork whose changes are meant to go upstream.
 
 Commands:
+    init        set up the branches, settings and files in a fork
     status      how far each branch is behind the one before it
     gates       run the configured gates on a clean checkout of a commit
     sync        merge new upstream commits into integration, if the gates pass
     check       test every patch branch against the newest upstream
     build       rebuild a candidate branch from integration plus the patch branches
+    release     merge develop into the release branch, if the gates pass, and tag it
     rollback    return integration to an earlier last-known-good (LKG) tag
 
 Settings come from workbench.toml at the top of the repository. Merges and gates
@@ -34,6 +36,7 @@ import tempfile
 import time
 import tomllib
 from collections.abc import Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -349,11 +352,34 @@ class Workbench:
 
     # ── Branches and worktrees ──
 
-    def require(self, name: str) -> str:
-        sha = self.git.branch(name)
-        if sha is None:
-            raise WorkbenchError(f"branch {name!r} does not exist")
+    def find(self, name: str) -> str | None:
+        """A branch, or its copy on origin when this clone has no local one."""
+        return self.git.branch(name) or self.git.commit(f"refs/remotes/{self.config.origin_remote}/{name}")
+
+    def local(self, name: str) -> str | None:
+        """Like find, and creates the local branch, as a fresh CI clone has only one."""
+        sha = self.find(name)
+        if sha and self.git.branch(name) is None:
+            self.git.run("branch", "--no-track", name, sha)
         return sha
+
+    def require(self, name: str) -> str:
+        sha = self.local(name)
+        if sha is None:
+            raise WorkbenchError(f"branch {name!r} does not exist here or on {self.config.origin_remote}")
+        return sha
+
+    def require_current(self, name: str) -> None:
+        """Before slow gates run for a push, make sure that the push can succeed."""
+        origin = self.config.origin_remote
+        if self.git.run("ls-remote", "--exit-code", origin, f"refs/heads/{name}", check=False).returncode == 2:
+            return  # Not published yet.
+        self.git.run("fetch", "--quiet", "--no-tags", origin, f"refs/heads/{name}")
+        behind = self.git.count("FETCH_HEAD", f"^refs/heads/{name}")
+        if behind:
+            raise WorkbenchError(
+                f"{origin} has {plural(behind, 'commit')} on {name} that this clone lacks. Update {name} first."
+            )
 
     def checkout_of(self, branch: str) -> Git | None:
         """The worktree that has the branch checked out, if any."""
@@ -477,12 +503,14 @@ class Workbench:
         staged = Staged(self, "sync", c.branches.integration)
         if args.abort:
             return staged.abort()
+        if args.push:
+            self.require_current(c.branches.integration)
         if args.resume:
             return self.finish_sync(staged, integration, staged.resume(integration), args)
 
         staged.require_unused()
         target = self.resolve_upstream(args.to)
-        mirror = self.git.branch(c.branches.mirror)
+        mirror = self.local(c.branches.mirror)
         # With --to, the mirror may already be past the target. It stays where it is then.
         if mirror is None or not self.git.is_ancestor(target, mirror):
             if mirror and not self.git.is_ancestor(mirror, target) and not args.allow_rewrite:
@@ -614,8 +642,9 @@ class Workbench:
         file = self.git.root / path
         if file.is_file():
             return file.read_text(encoding="utf-8", errors="replace")
-        stored = self.git.run("show", f"refs/heads/{self.config.branches.develop}:{path}", check=False)
-        return stored.stdout if stored.returncode == 0 else None
+        develop = self.find(self.config.branches.develop)
+        stored = self.git.run("show", f"{develop}:{path}", check=False) if develop else None
+        return stored.stdout if stored and stored.returncode == 0 else None
 
     def inspect(self, branch: str, commit: str, upstream: str) -> Patch:
         git, settings = self.git, self.config.patches
@@ -644,7 +673,7 @@ class Workbench:
             patch.problems.append(f"{sum(present)} of {plural(len(present), 'commit')} already upstream")
         patch.in_develop = self.in_develop(commit)
 
-        integration = git.branch(self.config.branches.integration)
+        integration = self.find(self.config.branches.integration)
         if integration:
             foreign = git.count(commit, f"^{upstream}") - git.count(commit, f"^{upstream}", f"^{integration}")
             if foreign:
@@ -669,7 +698,7 @@ class Workbench:
         return patch
 
     def in_develop(self, commit: str) -> str:
-        develop = self.git.branch(self.config.branches.develop)
+        develop = self.find(self.config.branches.develop)
         if develop is None:
             return "?"
         tree, conflicts = self.git.merge_tree(develop, commit)
@@ -687,7 +716,8 @@ class Workbench:
         if args.ready:
             self.check_gate_names([])
         upstream = self.fetch_upstream()
-        patches = [self.inspect(name, found[name], upstream) for name in args.branch or found]
+        with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:  # Read-only, so safe side by side.
+            patches = list(pool.map(lambda name: self.inspect(name, found[name], upstream), args.branch or found))
         if args.ready:
             for patch in patches:
                 self.check_ready(patch, upstream)
@@ -819,15 +849,53 @@ class Workbench:
 
     def report_drift(self, candidate: str) -> None:
         develop = self.config.branches.develop
-        if self.git.branch(develop) is None:
+        commit = self.find(develop)
+        if commit is None:
             return
         name = self.config.branches.candidate
-        changed = self.git.paths("diff", "--name-only", "-z", candidate, f"refs/heads/{develop}")
+        changed = self.git.paths("diff", "--name-only", "-z", candidate, commit)
         if changed:
             say(f"{develop} differs from it in {plural(len(changed), 'file')}: work that is in no patch branch, or a "
                 f"patch that is missing or outdated on one side. See: git diff {name} {develop}")
         else:
             say(f"{develop} has the same content.")
+
+    # ── Release ──
+
+    def release(self, args: argparse.Namespace) -> int:
+        b = self.config.branches
+        staged = Staged(self, "release", b.release)
+        if args.abort:
+            return staged.abort()
+        self.check_gate_names([])
+        tag = args.tag or datetime.now(UTC).strftime("v%Y.%m.%d")
+        self.git.run("check-ref-format", f"refs/tags/{tag}")
+        if self.git.commit(f"refs/tags/{tag}"):
+            raise WorkbenchError(f"tag {tag} already exists; choose another one with --tag")
+        base = self.require(b.release)
+        if args.push:
+            self.require_current(b.release)
+        if args.resume:
+            staged.resume(base)
+        else:
+            staged.require_unused()
+            develop = self.require(b.develop)
+            if self.git.is_ancestor(develop, base):
+                say(f"{b.release} already contains {b.develop}.")
+                return 0
+            conflicts = staged.merge(base, develop, f"Release {tag}", ())
+            if conflicts:
+                raise WorkbenchError(staged.conflict_help(conflicts))
+        # The merge result is what is published, so that is what is checked, not develop.
+        report = self.run_gates(staged.tree)
+        if report.failed:
+            raise WorkbenchError(staged.failure_help(report.failed))
+        head = staged.promote(base)
+        self.git.run("tag", "-a", tag, head, "-m", f"Release {tag}\n\nGates {report.summary()}")
+        say(f"{b.release} is now {self.git.short(head)}, tagged {tag} ({report.summary()})")
+        if args.push:
+            self.push(b.release, tag)
+        return 0
 
     # ── Rollback ──
 
@@ -885,15 +953,15 @@ class Workbench:
             (f"refs/heads/{b.develop}", b.develop, b.release),
         ]
         for ref, label, target in steps:
-            source, sink = self.git.commit(ref), self.git.branch(target)
+            source, sink = self.git.commit(ref) or self.find(label), self.find(target)
             if source is None or sink is None:
-                say(f"{label} -> {target}: missing {label if source is None else target}")
+                say(f"{label} -> {target}: {label if source is None else target} is not in this clone")
             else:
                 say(f"{label} -> {target}: {plural(self.git.count(source, f'^{sink}'), 'commit')} waiting")
         tags = self.known_good()
         say(f"newest LKG: {tags[0][0] if tags else 'none'}")
         say(f"gates: {', '.join(g.name for g in c.gates) or 'NONE CONFIGURED'}")
-        for operation, target in (("sync", b.integration), ("build", b.candidate)):
+        for operation, target in (("sync", b.integration), ("build", b.candidate), ("release", b.release)):
             staged = Staged(self, operation, target)
             if staged.exists():
                 say(f"a {operation} is waiting in {staged.path}")
@@ -1028,11 +1096,157 @@ def merge_commit(tree: Git, base: str, source: str, message: str, protected: Seq
     return conflicts
 
 
+# ── Setup ───────────────────────────────────────────────────────────────────
+
+SHIPPED = ("tooling/workbench.py", ".github/workflows/sync-upstream.yml", "docs/fork")
+
+CONFIG_TEXT = """\
+# Settings of tooling/workbench.py. Every setting is described in docs/fork/guide.md.
+
+upstream_remote = {remote}
+upstream_branch = {branch}
+
+# Files and directories that belong to the fork. A sync keeps the fork's version of
+# them whatever upstream does, and "check" reports a patch that touches one.
+protected = [
+    "workbench.toml",
+    "tooling/workbench.py",
+    ".github/workflows/sync-upstream.yml",
+    "docs/fork/",
+]
+
+[patches]
+# Text that must not appear in a patch or its commit message, as regular expressions.
+forbidden = ["/home/[A-Za-z0-9._-]+/", "/Users/[A-Za-z0-9._-]+/"]
+
+# Gates run in this order, each in a shell at the top of a clean checkout.
+# Set blocking = false for a check that upstream itself does not pass.
+{gates}"""
+
+
+def detect_gates(root: Path) -> list[tuple[str, str]]:
+    """Suggest gates from the files of a project. The user reviews them."""
+
+    def has(*names: str) -> bool:
+        return any((root / name).exists() for name in names)
+
+    def read(name: str) -> str:
+        path = root / name
+        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
+    gates: list[tuple[str, str]] = []
+    installers = [
+        ("pnpm-lock.yaml", "pnpm", "pnpm install --frozen-lockfile"),
+        ("bun.lock", "bun", "bun install --frozen-lockfile"),
+        ("yarn.lock", "yarn", "yarn install " + ("--immutable" if has(".yarnrc.yml") else "--frozen-lockfile")),
+        ("package-lock.json", "npm", "npm ci"),
+    ]
+    node = next((row for row in installers if has(row[0])), None)
+    if node:
+        gates.append(("node-install", node[2]))
+        try:
+            package = json.loads(read("package.json") or "{}")
+        except ValueError:
+            package = {}
+        scripts = package.get("scripts") if isinstance(package, dict) else None
+        for name in ("build", "typecheck", "lint", "test"):
+            script = scripts.get(name) if isinstance(scripts, dict) else None
+            if script and "no test specified" not in str(script):
+                gates.append((f"node-{name}", f"{node[1]} run {name}"))
+    project = read("pyproject.toml")
+    if project or has("setup.py", "requirements.txt"):
+        runner = "uv run " if has("uv.lock") else "python3 -m "
+        if has("uv.lock"):
+            gates.append(("python-lock", "uv lock --check"))
+        if has("ruff.toml", ".ruff.toml") or "[tool.ruff" in project:
+            gates.append(("python-lint", runner + "ruff check ."))
+        if has("tests", "test", "pytest.ini") or "[tool.pytest" in project:
+            gates.append(("python-test", runner + "pytest -q"))
+    if has("Cargo.toml"):
+        locked = " --locked" if has("Cargo.lock") else ""
+        gates += [("rust-build", f"cargo check --all-targets{locked}"), ("rust-test", f"cargo test{locked}")]
+    if has("go.mod"):
+        gates += [("go-build", "go build ./..."), ("go-vet", "go vet ./..."), ("go-test", "go test ./...")]
+    return gates
+
+
+def gate_text(gates: Sequence[tuple[str, str]]) -> str:
+    if not gates:
+        return '# [[gate]]\n# name = "test"\n# run = "make test"\n'
+    # A JSON string is also a valid TOML string.
+    return "\n".join(f"[[gate]]\nname = {json.dumps(name)}\nrun = {json.dumps(run)}\n" for name, run in gates)
+
+
+def init(args: argparse.Namespace) -> int:
+    template = Path(__file__).resolve().parents[1]
+    found = Git(Path.cwd()).run("rev-parse", "--show-toplevel", check=False)
+    if found.returncode != 0:
+        raise WorkbenchError("run this inside a clone of your fork")
+    git = Git(Path(found.stdout.rstrip("\n")))
+    if git.root.resolve() == template:
+        raise WorkbenchError("this is the template itself; run the command inside a clone of your fork")
+    absent = [name for name in SHIPPED if not (template / name).exists()]
+    if absent:
+        raise WorkbenchError(f"{template} is not a complete copy of the template: no {', '.join(absent)}")
+    names = Branches()
+    taken = [name for name in (names.mirror, names.integration) if git.branch(name)]
+    if taken:
+        raise WorkbenchError(f"already set up: branch {', '.join(taken)} exists")
+
+    config = Config(upstream_remote=args.remote)
+    if args.remote in git.lines("remote"):
+        if args.upstream and args.upstream != git.out("remote", "get-url", args.remote):
+            raise WorkbenchError(f"remote {args.remote!r} already points to {git.out('remote', 'get-url', args.remote)}")
+    elif args.upstream:
+        git.run("ls-remote", "--quiet", args.upstream, "HEAD")  # A wrong URL fails here, before anything changes.
+        git.run("remote", "add", args.remote, args.upstream)
+    else:
+        raise WorkbenchError(f"there is no remote {args.remote!r}; name the project you forked with --upstream URL")
+    branch = args.branch
+    if branch is None:
+        head = git.out("ls-remote", "--symref", args.remote, "HEAD").split()
+        if len(head) < 2 or not head[1].startswith("refs/heads/"):
+            raise WorkbenchError("cannot tell upstream's default branch; name it with --branch")
+        branch = head[1].removeprefix("refs/heads/")
+    bench = Workbench(git, replace(config, upstream_branch=branch))
+    upstream = bench.fetch_upstream()
+
+    with bench.temporary_checkout(upstream) as tree:
+        clash = [name for name in (*SHIPPED, CONFIG_NAME) if (tree.root / name).exists()]
+        if clash:
+            raise WorkbenchError(f"upstream already has {', '.join(clash)}, which this would overwrite")
+        gates = detect_gates(tree.root)
+        for name in SHIPPED:
+            source, target = template / name, tree.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if source.is_dir():
+                shutil.copytree(source, target)
+            else:
+                shutil.copy2(source, target)
+        text = CONFIG_TEXT.format(remote=json.dumps(args.remote), branch=json.dumps(branch), gates=gate_text(gates))
+        parse_config(text)
+        (tree.root / CONFIG_NAME).write_text(text, encoding="utf-8")
+        tree.run("add", "--force", "--", *SHIPPED, CONFIG_NAME)
+        tree.run("commit", "--quiet", "-m", "Add the fork workbench", quiet_hooks=True)
+        commit = tree.out("rev-parse", "HEAD")
+    git.run("branch", "--no-track", names.mirror, upstream)
+    git.run("branch", "--no-track", names.integration, commit)
+    say(f"Created {names.mirror} at {git.short(upstream)} ({args.remote}/{branch}) and {names.integration} on top of it.")
+    if bench.find(names.develop):
+        say(f"{names.develop} already exists: merge {names.integration} into it yourself.")
+    else:
+        git.run("branch", "--no-track", names.develop, commit)
+        say(f"Created {names.develop}.")
+    say("Gates: " + (", ".join(name for name, _ in gates) if gates else "none recognized; a sync refuses to run without one"))
+    say(f"Next: git switch {names.integration}, review {CONFIG_NAME}, then python3 tooling/workbench.py gates")
+    return 0
+
+
 def run_command(gate: Gate, cwd: Path, root: Path) -> str | None:
     """Run a gate with its output shown as it comes. Returns the problem, or None."""
     process = subprocess.Popen(
         gate.run, shell=True, cwd=cwd, stdin=subprocess.DEVNULL, start_new_session=True,
-        env={**os.environ, "WORKBENCH_ROOT": str(root)},
+        env={"CI": "true", **os.environ, "WORKBENCH_ROOT": str(root)},
     )
     try:
         code = process.wait(timeout=gate.timeout)
@@ -1056,16 +1270,21 @@ def stop_group(process: subprocess.Popen[bytes]) -> None:
 
 
 def add_staged_options(parser: argparse.ArgumentParser) -> None:
+    """The options shared by the commands that prepare a merge and then promote it."""
     state = parser.add_mutually_exclusive_group()
     state.add_argument("--continue", dest="resume", action="store_true", help="check and promote a repaired merge")
     state.add_argument("--abort", action="store_true", help="drop a waiting merge")
-    parser.add_argument("--skip", action="append", default=[], metavar="GATE", help="leave out a gate (repeatable)")
     parser.add_argument("--push", action="store_true", help="push the result to the origin remote")
 
 
 def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Maintain a fork whose changes are meant to go upstream.")
     commands = parser.add_subparsers(dest="command", required=True)
+
+    setup = commands.add_parser("init", help="set up the branches, settings and files in a fork")
+    setup.add_argument("--upstream", metavar="URL", help="the project that was forked, if it is not a remote yet")
+    setup.add_argument("--remote", default="upstream", help="name of the remote for it (default: %(default)s)")
+    setup.add_argument("--branch", help="upstream branch to follow (default: upstream's default branch)")
 
     commands.add_parser("status", help="show how far each branch is behind the one before it")
 
@@ -1075,6 +1294,7 @@ def make_parser() -> argparse.ArgumentParser:
 
     sync = commands.add_parser("sync", help="merge new upstream commits into integration, if the gates pass")
     add_staged_options(sync)
+    sync.add_argument("--skip", action="append", default=[], metavar="GATE", help="leave out a gate (repeatable)")
     sync.add_argument("--to", metavar="REF", help="stop at this upstream tag, branch or commit")
     sync.add_argument("--allow-deletions", action="store_true", help="accept a merge that deletes many files")
     sync.add_argument("--allow-rewrite", action="store_true", help="accept rewritten upstream history")
@@ -1094,6 +1314,10 @@ def make_parser() -> argparse.ArgumentParser:
     build.add_argument("--skip", action="append", default=[], metavar="GATE", help="leave out a gate (repeatable)")
     build.add_argument("--no-compare", action="store_true", help="do not search for the patch that breaks a gate")
 
+    release = commands.add_parser("release", help="merge develop into the release branch, if the gates pass, and tag it")
+    add_staged_options(release)
+    release.add_argument("--tag", help="name of the release tag (default: vYYYY.MM.DD)")
+
     rollback = commands.add_parser("rollback", help="return integration to an earlier LKG tag")
     rollback.add_argument("--tag", help="the tag to return to (default: the newest one before the current commit)")
     rollback.add_argument("--list", action="store_true", help="list the LKG tags")
@@ -1102,6 +1326,8 @@ def make_parser() -> argparse.ArgumentParser:
 
 
 def dispatch(args: argparse.Namespace) -> int:
+    if args.command == "init":
+        return init(args)
     bench = Workbench.open(Path.cwd())
     match args.command:
         case "status":
@@ -1114,6 +1340,8 @@ def dispatch(args: argparse.Namespace) -> int:
             return bench.check(args)
         case "build":
             return bench.build(args)
+        case "release":
+            return bench.release(args)
         case "rollback":
             return bench.rollback(args)
     raise AssertionError(args.command)
