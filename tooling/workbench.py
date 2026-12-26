@@ -5,6 +5,8 @@ Commands:
     status      how far each branch is behind the one before it
     gates       run the configured gates on a clean checkout of a commit
     sync        merge new upstream commits into integration, if the gates pass
+    check       test every patch branch against the newest upstream
+    build       rebuild a candidate branch from integration plus the patch branches
     rollback    return integration to an earlier last-known-good (LKG) tag
 
 Settings come from workbench.toml at the top of the repository. Merges and gates
@@ -18,9 +20,12 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fnmatch
 import hashlib
 import io
+import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -29,7 +34,7 @@ import tempfile
 import time
 import tomllib
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -46,6 +51,10 @@ REPOSITORY_VARIABLES = (
 
 class WorkbenchError(Exception):
     """A condition the user has to act on. The message is printed as it is."""
+
+
+class StoppedForUser(WorkbenchError):
+    """Work was left in place for the user to finish."""
 
 
 def say(message: str = "") -> None:
@@ -77,6 +86,18 @@ class Branches:
     integration: str = "integration"
     develop: str = "develop"
     release: str = "main"
+    candidate: str = "candidate"
+
+
+@dataclass(frozen=True)
+class Patches:
+    branches: tuple[str, ...] = ("fix/*", "feat/*", "perf/*", "refactor/*", "test/*", "docs/*", "chore/*")
+    ignore: tuple[str, ...] = ()
+    order: tuple[str, ...] = ()
+    max_commits: int = 3
+    forbidden: tuple[str, ...] = ()
+    drafts: str = "docs/fork/upstream"
+    pr_sections: tuple[str, ...] = ("Summary", "Linked Issue", "Type of Change", "How to Test")
 
 
 @dataclass(frozen=True)
@@ -88,6 +109,7 @@ class Config:
     max_deleted_files: int = 100
     max_deleted_percent: float = 50
     branches: Branches = field(default_factory=Branches)
+    patches: Patches = field(default_factory=Patches)
     gates: tuple[Gate, ...] = ()
 
     @property
@@ -139,6 +161,12 @@ def parse_config(text: str) -> Config:
     if len({gate.name for gate in gates}) != len(gates):
         raise WorkbenchError(f"{CONFIG_NAME}: two gates have the same name")
     data["branches"] = build_section(Branches, data.get("branches", {}), "[branches]")
+    data["patches"] = build_section(Patches, data.get("patches", {}), "[patches]")
+    for pattern in data["patches"].forbidden:
+        try:
+            re.compile(pattern)
+        except re.error as error:
+            raise WorkbenchError(f"[patches]: forbidden pattern {pattern!r}: {error}") from None
     config = replace(build_section(Config, data, CONFIG_NAME), gates=gates)
     names = [getattr(config.branches, f.name) for f in fields(Branches)]
     if len(set(names)) != len(names):
@@ -204,6 +232,14 @@ class Git:
     def short(self, name: str) -> str:
         return self.out("rev-parse", "--short", name)
 
+    def merge_tree(self, ours: str, theirs: str) -> tuple[str, list[str]]:
+        """Merge two commits without a checkout: the resulting tree and the conflicting paths."""
+        result = self.run("merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", ours, theirs, check=False)
+        if result.returncode not in (0, 1):
+            raise WorkbenchError(f"cannot merge {theirs} into {ours}:\n{result.stderr.strip()}")
+        tree, *conflicts = [part for part in result.stdout.split("\0") if part]
+        return tree, conflicts
+
     def unmerged(self) -> list[str]:
         return self.paths("diff", "--name-only", "--diff-filter=U", "-z")
 
@@ -225,6 +261,69 @@ class GateReport:
         parts = [("passed", self.passed), ("warned", self.warned), ("skipped", self.skipped)]
         parts.append(("failed", [self.failed] if self.failed else []))
         return "; ".join(f"{label}: {', '.join(names)}" for label, names in parts if names)
+
+
+@dataclass
+class Patch:
+    branch: str
+    commit: str
+    state: str = "applies"  # or: conflicts, landed, empty
+    commits: int = 0
+    in_develop: str = "?"
+    drafts: str = "none"
+    conflicts: list[str] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def needs_work(self) -> bool:
+        return self.state == "conflicts" or bool(self.problems)
+
+    def notes(self) -> str:
+        notes = list(self.problems)
+        if self.conflicts:
+            more = f" and {len(self.conflicts) - 3} more" if len(self.conflicts) > 3 else ""
+            notes.insert(0, "conflicts in " + ", ".join(self.conflicts[:3]) + more)
+        if self.state == "landed":
+            notes.insert(0, "upstream has it; the branch can go")
+        return "; ".join(notes)
+
+
+def patch_table(patches: Sequence[Patch]) -> str:
+    rows = [("Branch", "State", "Commits", "In develop", "Drafts", "Notes")]
+    rows += [
+        (f"`{p.branch}`", p.state, str(p.commits), p.in_develop, p.drafts, p.notes().replace("|", "\\|"))
+        for p in patches
+    ]
+    widths = [max(len(row[i]) for row in rows) for i in range(5)]
+    lines = ["| " + " | ".join([*(c.ljust(w) for c, w in zip(row, widths, strict=False)), row[5]]) + " |" for row in rows]
+    lines.insert(1, "|" + "|".join("-" * (w + 2) for w in widths) + "|-------|")
+    return "\n".join(lines)
+
+
+def draft_problems(text: str, sections: Sequence[str]) -> list[str]:
+    """What is still missing from a PR draft before its text can be pasted upstream."""
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    text = re.split(r"(?mi)^##\s+Filing Notes", text)[0]
+    problems = []
+    bodies = {}
+    for part in re.split(r"(?m)^##\s+", text)[1:]:
+        title, _, body = part.partition("\n")
+        bodies[title.strip().lower()] = body.strip()
+    for section in sections:
+        if section.lower() not in bodies:
+            problems.append(f"PR draft has no '{section}' section")
+        elif not bodies[section.lower()].strip("- \n"):
+            problems.append(f"PR draft section '{section}' is empty")
+    if re.search(r"(?mi)^\s*(fixes|closes|related to)\s*:?\s*#(?!\d)", text):
+        problems.append("PR draft has no issue number; file the issue first")
+    # Bracketed prose is a template hint, unless it is a link, a checkbox or a footnote.
+    if re.search(r"\[(?![ xX]\])[^\]\[\n]{12,}\](?![(\[:])", text) or re.search(r"<(you|your-fork|upstream-org|project)>", text):
+        problems.append("PR draft still has template placeholders")
+    return problems
+
+
+STATUS_BEGIN = "<!-- workbench check: begin, generated -->"
+STATUS_END = "<!-- workbench check: end -->"
 
 
 class Workbench:
@@ -490,6 +589,246 @@ class Workbench:
         else:
             warn(f"{mirror} was NOT pushed, so the copy on {self.config.origin_remote} is stale:\n{result.stderr.strip()}")
 
+    # ── Patches ──
+
+    def patch_branches(self) -> dict[str, str]:
+        """Patch branches and their commits. A local branch hides the one on origin."""
+        settings = self.config.patches
+        found: dict[str, str] = {}
+        for prefix in (f"refs/remotes/{self.config.origin_remote}/", "refs/heads/"):
+            for row in self.git.lines("for-each-ref", "--format=%(objectname) %(refname)", prefix):
+                sha, ref = row.split(" ", 1)
+                name = ref.removeprefix(prefix)
+                wanted = any(fnmatch.fnmatchcase(name, p) for p in settings.branches)
+                if wanted and not any(fnmatch.fnmatchcase(name, p) for p in settings.ignore):
+                    found[name] = sha
+        missing = [name for name in settings.order if name not in found]
+        if missing:
+            raise WorkbenchError(f"[patches] order names no patch branch: {', '.join(missing)}")
+        names = [*settings.order, *sorted(set(found) - set(settings.order))]
+        return {name: found[name] for name in names}
+
+    def draft(self, kind: str, branch: str) -> str | None:
+        """The text of a draft, from the checkout or else from develop."""
+        path = f"{self.config.patches.drafts}/{kind}-drafts/{branch.replace('/', '-')}.md"
+        file = self.git.root / path
+        if file.is_file():
+            return file.read_text(encoding="utf-8", errors="replace")
+        stored = self.git.run("show", f"refs/heads/{self.config.branches.develop}:{path}", check=False)
+        return stored.stdout if stored.returncode == 0 else None
+
+    def inspect(self, branch: str, commit: str, upstream: str) -> Patch:
+        git, settings = self.git, self.config.patches
+        patch = Patch(branch, commit, commits=git.count("--no-merges", commit, f"^{upstream}"))
+        texts = {kind: self.draft(kind, branch) for kind in ("issue", "pr")}
+        patch.drafts = "+".join(kind for kind, text in texts.items() if text) or "none"
+        base = git.run("merge-base", upstream, commit, check=False).stdout.split()
+        if not base:
+            patch.state = "conflicts"
+            patch.problems.append("shares no history with upstream")
+            return patch
+        if git.is_ancestor(commit, upstream):
+            patch.state = "empty"
+            patch.problems.append("has no commits of its own")
+            return patch
+
+        tree, patch.conflicts = git.merge_tree(upstream, commit)
+        # A squashed or rebased pull request leaves other hashes behind, so compare content.
+        present = [line.startswith("-") for line in git.lines("cherry", upstream, commit)]
+        if (not patch.conflicts and tree == git.out("rev-parse", f"{upstream}^{{tree}}")) or (present and all(present)):
+            patch.state, patch.conflicts = "landed", []
+            return patch
+        if patch.conflicts:
+            patch.state = "conflicts"
+        if any(present):
+            patch.problems.append(f"{sum(present)} of {plural(len(present), 'commit')} already upstream")
+        patch.in_develop = self.in_develop(commit)
+
+        integration = git.branch(self.config.branches.integration)
+        if integration:
+            foreign = git.count(commit, f"^{upstream}") - git.count(commit, f"^{upstream}", f"^{integration}")
+            if foreign:
+                patch.problems.append(f"contains {plural(foreign, 'commit')} of fork history")
+        if patch.commits > settings.max_commits:
+            patch.problems.append(f"more than {plural(settings.max_commits, 'commit')}")
+        if git.count("--merges", commit, f"^{upstream}"):
+            patch.problems.append("contains merge commits")
+        if self.config.protected:
+            touched = git.paths("diff", "--name-only", "-z", base[0], commit, "--", *self.config.protected)
+            if touched:
+                patch.problems.append(f"changes protected files: {', '.join(touched[:3])}")
+        if "leftover conflict marker" in git.run("diff", "--check", base[0], commit, check=False).stdout:
+            patch.problems.append("contains conflict markers")
+        if settings.forbidden:
+            diff = git.out("diff", "--no-ext-diff", "--no-color", base[0], commit)
+            added = [line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++ ")]
+            text = "\n".join([*added, git.out("log", "--format=%B", commit, f"^{upstream}")])
+            hits = [pattern for pattern in settings.forbidden if re.search(pattern, text)]
+            if hits:
+                patch.problems.append(f"contains forbidden text: {', '.join(hits)}")
+        return patch
+
+    def in_develop(self, commit: str) -> str:
+        develop = self.git.branch(self.config.branches.develop)
+        if develop is None:
+            return "?"
+        tree, conflicts = self.git.merge_tree(develop, commit)
+        if not conflicts and tree == self.git.out("rev-parse", f"{develop}^{{tree}}"):
+            return "yes"
+        if all(line.startswith("-") for line in self.git.lines("cherry", develop, commit)):
+            return "yes"
+        return "differs" if conflicts else "no"
+
+    def check(self, args: argparse.Namespace) -> int:
+        found = self.patch_branches()
+        unknown = [name for name in args.branch if name not in found]
+        if unknown:
+            raise WorkbenchError(f"not a patch branch: {', '.join(unknown)}")
+        if args.ready:
+            self.check_gate_names([])
+        upstream = self.fetch_upstream()
+        patches = [self.inspect(name, found[name], upstream) for name in args.branch or found]
+        if args.ready:
+            for patch in patches:
+                self.check_ready(patch, upstream)
+        if args.json:
+            say(json.dumps({"upstream": upstream, "patches": [asdict(p) for p in patches]}, indent=2))
+        elif patches:
+            say(patch_table(patches))
+        else:
+            say("There are no patch branches.")
+        if args.write:
+            self.write_status(patches, upstream)
+        bad = sum(patch.needs_work for patch in patches)
+        if not args.json:
+            say(f"\n{len(patches)} checked against upstream {self.git.short(upstream)}: {bad} need work.")
+        return 1 if bad else 0
+
+    def check_ready(self, patch: Patch, upstream: str) -> None:
+        """The last check before a person files the patch: drafts complete, gates pass."""
+        if patch.state in ("landed", "empty"):
+            return
+        if not self.draft("issue", patch.branch):
+            patch.problems.append("no issue draft")
+        text = self.draft("pr", patch.branch)
+        patch.problems += draft_problems(text, self.config.patches.pr_sections) if text else ["no PR draft"]
+        if patch.state == "conflicts":
+            return
+        say(f"Running the gates on upstream plus {patch.branch}")
+        with self.temporary_checkout(upstream) as tree:
+            if not self.git.is_ancestor(upstream, patch.commit):
+                merge_commit(tree, upstream, patch.commit, f"Merge {patch.branch}")
+            else:
+                tree.run("checkout", "--quiet", "--detach", patch.commit, quiet_hooks=True)
+            report = self.run_gates(tree)
+        if report.failed:
+            patch.problems.append(f"gate {report.failed} fails on upstream plus this branch")
+
+    def write_status(self, patches: Sequence[Patch], upstream: str) -> None:
+        path = self.git.root / self.config.patches.drafts / "pr-status.md"
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+        before, begin, rest = text.partition(STATUS_BEGIN)
+        _, end, after = rest.partition(STATUS_END)
+        if not begin or not end:
+            raise WorkbenchError(f"{path} needs these two lines around the generated table:\n{STATUS_BEGIN}\n{STATUS_END}")
+        table = patch_table(patches) if patches else "No patch branches."
+        body = f"\nUpstream `{self.git.short(upstream)}`\n\n{table}\n"
+        path.write_text(f"{before}{begin}{body}{end}{after}", encoding="utf-8")
+        say(f"Wrote {path}")
+
+    # ── Build ──
+
+    def build(self, args: argparse.Namespace) -> int:
+        b = self.config.branches
+        staged = Staged(self, "build", b.candidate)
+        if args.abort:
+            return staged.abort()
+        self.check_gate_names(args.skip)
+        if staged.exists():
+            # Left by --resolve. The resolution is recorded, so the work here is repeated.
+            if staged.path.is_dir() and staged.tree.tracked_changes():
+                raise WorkbenchError(f"{staged.path} has uncommitted work. Commit it there, or use 'build --abort'.")
+            staged.remove()
+        base = self.require(b.integration)
+        old = self.git.branch(b.candidate)
+        merged: list[tuple[str, str, str]] = []  # Branch, its commit, and the merge of it.
+        left_out: list[str] = []
+        staged.start(base)
+        try:
+            for name, commit in self.patch_branches().items():
+                if self.git.is_ancestor(commit, staged.tree.out("rev-parse", "HEAD")):
+                    say(f"  has nothing to add: {name}")
+                    continue
+                conflicts = merge_commit(staged.tree, base, commit, f"Merge {name}", self.config.protected)
+                if conflicts and args.resolve:
+                    raise StoppedForUser(
+                        f"{name} conflicts in: {', '.join(conflicts)}\nResolve and commit in {staged.path}, "
+                        f"then run 'build' again. The resolution is recorded and will be reused."
+                    )
+                if conflicts:
+                    staged.tree.run("reset", "--hard", "--quiet", quiet_hooks=True)
+                    left_out.append(name)
+                    say(f"  LEFT OUT: {name}, {self.conflict_cause(base, commit, merged)}")
+                    continue
+                merged.append((name, commit, staged.tree.out("rev-parse", "HEAD")))
+                say(f"  merged: {name}")
+            report = self.run_gates(staged.tree, args.skip)
+            if report.failed:
+                if not args.no_compare:
+                    self.find_breaking_patch(base, merged, report.failed, args.skip)
+                raise WorkbenchError(f"gate {report.failed} failed. {b.candidate} was not touched.")
+            head = staged.require_head()
+            self.move_branch(b.candidate, head, old)
+        except StoppedForUser:
+            raise
+        except BaseException:
+            staged.remove()
+            raise
+        staged.remove()
+        say(f"{b.candidate} is now {self.git.short(head)}: {b.integration} plus {len(merged)} patches ({report.summary()})")
+        self.report_drift(head)
+        if left_out:
+            warn(f"left out because of conflicts: {', '.join(left_out)}")
+        return 1 if left_out else 0
+
+    def conflict_cause(self, base: str, commit: str, merged: Sequence[tuple[str, str, str]]) -> str:
+        if self.git.merge_tree(base, commit)[1]:
+            return f"conflicts with {self.config.branches.integration}"
+        rivals = [name for name, other, _ in merged if self.git.merge_tree(other, commit)[1]]
+        return "conflicts with " + (", ".join(rivals) or "the patches before it, taken together")
+
+    def find_breaking_patch(
+        self, base: str, merged: Sequence[tuple[str, str, str]], gate: str, skip: Sequence[str]
+    ) -> None:
+        """Bisect the merges for the first one after which the gates fail."""
+        steps = [(self.config.branches.integration, base), *((name, merge) for name, _, merge in merged)]
+
+        def fails(index: int) -> bool:
+            say(f"Bisecting: up to {steps[index][0]}")
+            with self.temporary_checkout(steps[index][1]) as tree:
+                return self.run_gates(tree, skip, stop_after=gate).failed is not None
+
+        if fails(0):
+            say(f"RESULT: {steps[0][0]} fails without any patch.")
+            return
+        good, bad = 0, len(steps) - 1
+        while bad - good > 1:
+            middle = (good + bad) // 2
+            good, bad = (good, middle) if fails(middle) else (middle, bad)
+        say(f"RESULT: the gates pass up to {steps[good][0]} and fail once {steps[bad][0]} is merged.")
+
+    def report_drift(self, candidate: str) -> None:
+        develop = self.config.branches.develop
+        if self.git.branch(develop) is None:
+            return
+        name = self.config.branches.candidate
+        changed = self.git.paths("diff", "--name-only", "-z", candidate, f"refs/heads/{develop}")
+        if changed:
+            say(f"{develop} differs from it in {plural(len(changed), 'file')}: work that is in no patch branch, or a "
+                f"patch that is missing or outdated on one side. See: git diff {name} {develop}")
+        else:
+            say(f"{develop} has the same content.")
+
     # ── Rollback ──
 
     def known_good(self) -> list[tuple[str, str]]:
@@ -554,9 +893,10 @@ class Workbench:
         tags = self.known_good()
         say(f"newest LKG: {tags[0][0] if tags else 'none'}")
         say(f"gates: {', '.join(g.name for g in c.gates) or 'NONE CONFIGURED'}")
-        staged = Staged(self, "sync", b.integration)
-        if staged.exists():
-            say(f"a sync is waiting in {staged.path}")
+        for operation, target in (("sync", b.integration), ("build", b.candidate)):
+            staged = Staged(self, operation, target)
+            if staged.exists():
+                say(f"a {operation} is waiting in {staged.path}")
         return 0
 
 
@@ -600,13 +940,16 @@ class Staged:
         say(f"Dropped the waiting {self.operation}. {self.target} was not touched.")
         return 0
 
-    def merge(self, base: str, source: str, message: str, protected: Sequence[str]) -> list[str]:
-        """Merge source into base. Returns the conflicting paths, or commits and returns none."""
+    def start(self, base: str) -> None:
         self.bench.cache.mkdir(parents=True, exist_ok=True)
         shutil.rmtree(self.path, ignore_errors=True)
         self.git.run("worktree", "prune")
+        self.git.run("worktree", "add", "--quiet", "-b", self.branch, str(self.path), base, quiet_hooks=True)
+
+    def merge(self, base: str, source: str, message: str, protected: Sequence[str]) -> list[str]:
+        """Merge source into base. Returns the conflicting paths, or commits and returns none."""
         try:
-            self.git.run("worktree", "add", "--quiet", "-b", self.branch, str(self.path), base, quiet_hooks=True)
+            self.start(base)
             conflicts = merge_commit(self.tree, base, source, message, protected)
         except BaseException:
             self.remove()
@@ -737,6 +1080,20 @@ def make_parser() -> argparse.ArgumentParser:
     sync.add_argument("--allow-rewrite", action="store_true", help="accept rewritten upstream history")
     sync.add_argument("--no-compare", action="store_true", help="do not rerun a failing gate on plain upstream")
 
+    check = commands.add_parser("check", help="test every patch branch against the newest upstream")
+    check.add_argument("branch", nargs="*", help="only these branches")
+    mode = check.add_mutually_exclusive_group()
+    mode.add_argument("--ready", action="store_true", help="also require complete drafts and passing gates")
+    mode.add_argument("--json", action="store_true", help="print the result as JSON")
+    check.add_argument("--write", action="store_true", help="update the generated table in pr-status.md")
+
+    build = commands.add_parser("build", help="rebuild a candidate branch from integration plus the patch branches")
+    choice = build.add_mutually_exclusive_group()
+    choice.add_argument("--resolve", action="store_true", help="stop at the first conflict so that it can be resolved")
+    choice.add_argument("--abort", action="store_true", help="drop a build that stopped at a conflict")
+    build.add_argument("--skip", action="append", default=[], metavar="GATE", help="leave out a gate (repeatable)")
+    build.add_argument("--no-compare", action="store_true", help="do not search for the patch that breaks a gate")
+
     rollback = commands.add_parser("rollback", help="return integration to an earlier LKG tag")
     rollback.add_argument("--tag", help="the tag to return to (default: the newest one before the current commit)")
     rollback.add_argument("--list", action="store_true", help="list the LKG tags")
@@ -753,6 +1110,10 @@ def dispatch(args: argparse.Namespace) -> int:
             return bench.gates(args.revision, args.skip)
         case "sync":
             return bench.sync(args)
+        case "check":
+            return bench.check(args)
+        case "build":
+            return bench.build(args)
         case "rollback":
             return bench.rollback(args)
     raise AssertionError(args.command)

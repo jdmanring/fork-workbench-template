@@ -6,6 +6,7 @@
     python3 tooling/test_workbench.py SyncTest.test_conflict_is_repaired_and_continued
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -405,6 +406,248 @@ class ConfigTest(ForkCase):
 
     def test_outside_a_repository(self) -> None:
         self.assertIn("not inside a Git working tree", self.fails("status", cwd=self.tmp))
+
+
+class PatchCase(ForkCase):
+    def patch(self, name: str, files: dict[str, str | None], start: str = "upstream-mirror", commits: int = 1) -> str:
+        """Make a patch branch, and return to the branch that was checked out."""
+        before = self.git("branch", "--show-current")
+        self.git("switch", "-q", "-c", name, start)
+        for number in range(commits - 1):
+            self.commit({f"step{number}.txt": "x\n"}, f"step {number}")
+        sha = self.commit(files, f"patch {name}")
+        self.git("switch", "-q", before)
+        return sha
+
+    def checked(self, *args: str) -> dict[str, dict]:
+        _, output = self.tool("check", "--json", *args)
+        return {p["branch"]: p for p in json.loads(output)["patches"]}
+
+
+class CheckTest(PatchCase):
+    def test_states(self) -> None:
+        self.patch("fix/good", {"good.txt": "x\n"})
+        self.patch("fix/conflict", {"app.txt": "patched\n"})
+        self.patch("fix/landed", {"landed.txt": "x\n"})
+        self.patch("fix/squashed", {"squashed.txt": "x\n"}, commits=2)
+        self.git("branch", "fix/empty", "upstream-mirror")
+        self.upstream({"app.txt": "2\n"})
+        self.upstream({"landed.txt": "x\n"}, "taken as it was")
+        self.upstream({"squashed.txt": "x\n", "step0.txt": "x\n"}, "squashed")
+        found = self.checked()
+        self.assertEqual(
+            {name: p["state"] for name, p in found.items()},
+            {"fix/good": "applies", "fix/conflict": "conflicts", "fix/landed": "landed",
+             "fix/squashed": "landed", "fix/empty": "empty"},
+        )
+        self.assertEqual(found["fix/conflict"]["conflicts"], ["app.txt"])
+        self.assertEqual(self.tool("check")[0], 1)
+        self.ok("check", "fix/good", "fix/landed")
+
+    def test_landed_and_changed_again_upstream(self) -> None:
+        self.patch("fix/landed", {"landed.txt": "x\n"})
+        self.upstream({"landed.txt": "x\n"}, "taken")
+        self.upstream({"landed.txt": "y\n"}, "changed again")
+        self.assertEqual(self.checked()["fix/landed"]["state"], "landed")
+
+    def test_partly_landed(self) -> None:
+        self.patch("fix/half", {"b.txt": "x\n"}, commits=2)
+        self.upstream({"step0.txt": "x\n"}, "first half")
+        self.assertIn("1 of 2 commits already upstream", self.checked()["fix/half"]["problems"])
+
+    def test_unclean_branches(self) -> None:
+        self.configure(CONFIG + '[patches]\nforbidden = ["/home/[a-z]+/"]\n')
+        self.patch("fix/fork-history", {"a.txt": "x\n"}, start="integration")
+        self.patch("fix/long", {"b.txt": "x\n"}, commits=4)
+        self.patch("fix/protected", {"README.md": "patched\n"})
+        self.patch("fix/leak", {"c.txt": "see /home/alice/notes\n"})
+        self.patch("fix/markers", {"d.txt": "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n"})
+        self.patch("fix/removes-leak", {"keep.txt": None})
+        problems = {name: " ".join(p["problems"]) for name, p in self.checked().items()}
+        self.assertIn("2 commits of fork history", problems["fix/fork-history"])
+        self.assertIn("more than 3 commits", problems["fix/long"])
+        self.assertIn("protected files: README.md", problems["fix/protected"])
+        self.assertIn("forbidden text", problems["fix/leak"])
+        self.assertIn("conflict markers", problems["fix/markers"])
+        self.assertEqual(problems["fix/removes-leak"], "")
+
+    def test_unrelated_history(self) -> None:
+        self.git("switch", "-q", "--orphan", "fix/orphan")
+        self.commit({"x.txt": "x\n"}, "orphan")
+        self.git("switch", "-q", "integration")
+        self.assertIn("shares no history with upstream", self.checked()["fix/orphan"]["problems"])
+
+    def test_in_develop(self) -> None:
+        self.patch("fix/picked", {"picked.txt": "x\n"})
+        self.patch("fix/missing", {"missing.txt": "x\n"})
+        self.git("switch", "-q", "develop")
+        self.git("cherry-pick", "fix/picked")
+        self.commit({"picked.txt": "x\nmore\n"}, "later work")
+        found = self.checked()
+        self.assertEqual(found["fix/picked"]["in_develop"], "yes")
+        self.assertEqual(found["fix/missing"]["in_develop"], "no")
+
+    def test_branches_that_exist_only_on_origin(self) -> None:
+        self.patch("fix/remote", {"a.txt": "x\n"})
+        self.git("push", "-q", "origin", "fix/remote")
+        self.git("branch", "-D", "fix/remote")
+        self.assertEqual(list(self.checked()), ["fix/remote"])
+
+    def test_ignore_and_unknown(self) -> None:
+        self.configure(CONFIG + '[patches]\nignore = ["fix/old-*"]\n')
+        self.patch("fix/old-idea", {"a.txt": "x\n"})
+        self.assertEqual(self.checked(), {})
+        self.assertIn("not a patch branch: fix/nope", self.fails("check", "fix/nope"))
+
+    def test_a_failed_fetch_is_an_error(self) -> None:
+        self.git("remote", "set-url", "upstream", str(self.tmp / "gone"))
+        self.fails("check")
+
+    def test_write(self) -> None:
+        self.patch("fix/good", {"good.txt": "x\n"})
+        self.assertIn("needs these two lines", self.fails("check", "--write"))
+        status = self.fork / "docs/fork/upstream/pr-status.md"
+        status.parent.mkdir(parents=True)
+        status.write_text(
+            "intro\n<!-- workbench check: begin, generated -->\nold\n<!-- workbench check: end -->\noutro\n"
+        )
+        self.ok("check", "--write")
+        self.ok("check", "--write")
+        text = status.read_text()
+        self.assertTrue(text.startswith("intro\n") and text.endswith("\noutro\n"))
+        self.assertEqual(text.count("`fix/good`"), 1)
+        self.assertNotIn("old", text)
+
+
+DRAFT = """# PR Draft
+
+## Summary
+
+The parser fails on empty input.
+
+## Linked Issue
+
+Fixes #12
+
+## Type of Change
+
+- [x] Bug fix
+
+## How to Test
+
+1. Run `app ""` and see [the guide](https://example.invalid).
+
+## Filing Notes
+
+[This part is internal and is never checked]
+"""
+
+
+class ReadyTest(PatchCase):
+    def write_drafts(self, text: str = DRAFT) -> None:
+        for kind, body in (("issue", "an issue"), ("pr", text)):
+            path = self.fork / f"docs/fork/upstream/{kind}-drafts/fix-a.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+
+    def test_ready(self) -> None:
+        self.patch("fix/a", {"a.txt": "x\n"})
+        self.write_drafts()
+        self.assertIn("issue+pr", self.ok("check", "--ready", "fix/a"))
+        self.assert_no_leftovers()
+
+    def test_missing_drafts(self) -> None:
+        self.patch("fix/a", {"a.txt": "x\n"})
+        self.assertIn("no issue draft; no PR draft", self.fails("check", "--ready"))
+        self.ok("check")
+
+    def test_drafts_are_found_on_develop(self) -> None:
+        self.git("switch", "-q", "develop")
+        self.write_drafts()
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "drafts")
+        self.git("switch", "-q", "integration")
+        self.patch("fix/a", {"a.txt": "x\n"})
+        self.ok("check", "--ready", "fix/a")
+
+    def test_incomplete_drafts(self) -> None:
+        self.patch("fix/a", {"a.txt": "x\n"})
+        cases = {
+            "no 'Summary' section": DRAFT.replace("## Summary", "## Overview"),
+            "section 'Summary' is empty": DRAFT.replace("The parser fails on empty input.", "<!-- write this -->"),
+            "no issue number": DRAFT.replace("Fixes #12", "Fixes # <!-- number -->"),
+            "template placeholders": DRAFT.replace("Bug fix", "[Describe what you changed]"),
+        }
+        for expected, text in cases.items():
+            with self.subTest(expected):
+                self.write_drafts(text)
+                self.assertIn(expected, self.fails("check", "--ready", "fix/a"))
+
+    def test_gates_run_on_upstream_plus_the_patch(self) -> None:
+        self.configure(CONFIG.replace("! -e broken-test", "! -e a.txt -o ! -e b.txt"))
+        self.patch("fix/a", {"a.txt": "x\n"})
+        self.write_drafts()
+        self.ok("check", "--ready", "fix/a")
+        self.upstream({"b.txt": "x\n"})
+        self.assertIn("gate test fails", self.fails("check", "--ready", "fix/a"))
+
+
+class BuildTest(PatchCase):
+    def test_builds_from_integration_and_every_patch(self) -> None:
+        self.patch("fix/a", {"a.txt": "x\n"})
+        self.patch("feat/b", {"b.txt": "x\n"})
+        self.assertIn("develop differs from it in 2 files", self.ok("build"))
+        files = self.git("ls-tree", "--name-only", "candidate").splitlines()
+        self.assertTrue({"a.txt", "b.txt", "workbench.toml"} <= set(files))
+        subjects = self.git("log", "--first-parent", "--format=%s", "integration..candidate").splitlines()
+        self.assertEqual(subjects, ["Merge fix/a", "Merge feat/b"])
+        self.git("branch", "-f", "develop", "candidate")
+        self.assertIn("develop has the same content", self.ok("build"))
+        self.assert_no_leftovers()
+
+    def test_order_and_stacked_patches(self) -> None:
+        self.configure(CONFIG + '[patches]\norder = ["fix/z"]\n')
+        self.patch("fix/z", {"app.txt": "z\n"})
+        self.patch("fix/a-on-z", {"app.txt": "a on z\n"}, start="fix/z")
+        self.ok("build")
+        self.assertEqual(self.show("candidate:app.txt"), "a on z")
+
+    def test_order_naming_no_branch(self) -> None:
+        self.configure(CONFIG + '[patches]\norder = ["fix/typo"]\n')
+        self.assertIn("order names no patch branch: fix/typo", self.fails("build"))
+        self.assert_no_leftovers()
+
+    def test_conflicting_patch_is_left_out_and_explained(self) -> None:
+        self.patch("fix/a", {"app.txt": "a\n"})
+        self.patch("fix/b", {"app.txt": "b\n"})
+        self.patch("fix/c", {"c.txt": "c\n"})
+        self.assertIn("LEFT OUT: fix/b, conflicts with fix/a", self.fails("build"))
+        self.assertEqual(self.show("candidate:app.txt"), "a")
+        self.assertEqual(self.show("candidate:c.txt"), "c")
+
+    def test_resolution_is_recorded_and_replayed(self) -> None:
+        self.patch("fix/a", {"app.txt": "a\n"})
+        self.patch("fix/b", {"app.txt": "b\n"})
+        self.assertIn("fix/b conflicts in: app.txt", self.fails("build", "--resolve"))
+        self.assertIn("uncommitted work", self.fails("build"))
+        self.commit({"app.txt": "a and b\n"}, "resolve", self.staged("build"))
+        self.assertIn("previous resolution", self.ok("build"))
+        self.assertEqual(self.show("candidate:app.txt"), "a and b")
+        self.assert_no_leftovers()
+
+    def test_bisects_to_the_patch_that_breaks_a_gate(self) -> None:
+        for name in "abcdef":
+            self.patch(f"fix/{name}", {"broken-test" if name == "d" else f"{name}.txt": "x\n"})
+        output = self.fails("build")
+        self.assertIn("pass up to fix/c and fail once fix/d is merged", output)
+        self.assertEqual(self.git("branch", "--list", "candidate"), "")
+        self.assert_no_leftovers()
+
+    def test_a_patch_cannot_change_protected_files(self) -> None:
+        self.patch("fix/readme", {"README.md": "patched\n", "a.txt": "x\n"})
+        self.ok("build")
+        self.assertEqual(self.show("candidate:README.md"), "fork")
+        self.assertEqual(self.show("candidate:a.txt"), "x")
 
 
 class RollbackTest(ForkCase):
