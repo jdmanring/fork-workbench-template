@@ -1288,6 +1288,11 @@ def init(args: argparse.Namespace) -> int:
         clash = [name for name in (*SHIPPED, CONFIG_NAME) if (tree.root / name).exists()]
         if clash and not integration:
             raise WorkbenchError(f"upstream already has {', '.join(clash)}, which this would overwrite")
+        develop = bench.find(names.develop)
+        if integration and develop and git.lines("ls-tree", "--name-only", develop, "--", "docs/fork"):
+            # Older layouts kept the notes and drafts on develop only. They belong on integration,
+            # and placeholders beside them would conflict when integration is merged into develop.
+            tree.run("checkout", "--quiet", develop, "--", "docs/fork")
         gates = detect_gates(tree.root)
         for name in SHIPPED:
             source = template / name

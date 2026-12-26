@@ -214,7 +214,7 @@ GitHub disables the schedule of a public repository after 60 days without activi
 
 ## Adopt the workbench in a fork that has these branches
 
-- [ ] Run `init` in a clone, as the README of the template shows. It finds `upstream-mirror` and `integration`, and puts its files on the new branch `fork/workbench`. It replaces an older `sync-upstream.yml` there, keeps your files in `docs/fork/`, and changes no other branch.
+- [ ] Run `init` in a clone, as the README of the template shows. It finds `upstream-mirror` and `integration`, and puts its files on the new branch `fork/workbench`. It replaces an older `sync-upstream.yml` there, brings along your files in `docs/fork/`, also if only `develop` had them, and changes no other branch.
 - [ ] On `fork/workbench`, remove the scripts that this replaces, for example `git rm -r tooling/sync-upstreams`.
 - [ ] Copy the old list of protected files and the old gates to `workbench.toml`.
 - [ ] Run `workbench gates`. It MUST pass.

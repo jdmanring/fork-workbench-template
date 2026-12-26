@@ -916,7 +916,11 @@ class InitTest(ForkCase):
         # An older layout: the branches, an earlier workflow, and drafts of the fork.
         self.git("switch", "-q", "integration")
         self.git("rm", "-q", "workbench.toml")
-        self.commit({".github/workflows/sync-upstream.yml": "old\n", "docs/fork/README.md": "ours\n"}, "old layout")
+        self.commit({".github/workflows/sync-upstream.yml": "old\n", "docs/fork/README.md": "older\n"}, "old layout")
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "integration")
+        self.commit({"docs/fork/README.md": "ours\n", "docs/fork/upstream/pr-status.md": "our patches\n"}, "notes on develop")
+        self.git("switch", "-q", "integration")
         self.git("push", "-q", "origin", "integration", "upstream-mirror", "develop")
         for where in ("local branches", "fresh clone"):
             with self.subTest(where):
@@ -933,7 +937,10 @@ class InitTest(ForkCase):
                 self.assertEqual(show("docs/fork/README.md"), "ours")
                 self.assertIn("Runbook", show("docs/fork/runbook.md"))
                 self.assertIn("[[gate]]", show("workbench.toml"))
+                self.assertEqual(show("docs/fork/upstream/pr-status.md"), "our patches")
                 self.assertIn("exists already", self.fails("init", cwd=clone))
+                self.git("switch", "-q", "develop", cwd=clone)
+                self.git("merge", "-q", "--no-edit", "fork/workbench", cwd=clone)  # Fails on a conflict.
 
     def test_the_script_names_its_version(self) -> None:
         self.assertEqual(self.ok("--version", cwd=self.tmp).strip(), f"workbench {workbench.VERSION}")
