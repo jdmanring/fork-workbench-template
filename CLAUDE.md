@@ -41,6 +41,8 @@ Properties that a change must keep:
 
 `DocsTest` fails when a setting or command is missing from the documentation.
 
+`WorkflowTest` runs the shell steps of `sync-upstream.yml` in local clones. It does not cover conditions, permissions, environments or the actions that the workflow uses.
+
 ## Documentation
 
 `docs/fork/` is written for the people working in a fork and `README.md` for someone choosing a tool. State requirements with MUST and NEVER, give the exact command for each action, use checklists for sequences, and leave out introductions and praise. Each fact belongs in one file: settings and workflow in `guide.md`, error messages in `runbook.md`, upstream etiquette in `filing-guide.md`.

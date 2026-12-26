@@ -914,6 +914,97 @@ class CheckedTest(CloneTest):
             self.assertIn("shallow", self.fails(command, cwd=shallow))
 
 
+class WorkflowTest(ForkCase):
+    """Runs the shell steps of sync-upstream.yml as GitHub does. Conditions, permissions and
+    the actions it uses are not covered: only a run on GitHub shows those."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.commit({"tooling/workbench.py": TOOL.read_text(encoding="utf-8")}, "the tool")
+        self.git("branch", "-f", "develop")
+        self.git("push", "-q", "origin", "integration", "develop", "upstream-mirror", "main")
+        self.text = (TOOL.parents[1] / ".github/workflows/sync-upstream.yml").read_text(encoding="utf-8")
+        self.outputs: dict[str, str] = {}
+
+    def steps(self, job: str) -> list[str]:
+        block = re.search(rf"^  {job}:\n(.*?)(?=^  \S|\Z)", self.text, re.MULTILINE | re.DOTALL)
+        assert block
+        found = re.findall(r"^ +(?:- )?run: \|\n((?:(?: {10}.*)?\n)+)", block[1], re.MULTILINE)
+        self.assertEqual(len(found), len(re.findall(r"^ +(?:- )?run:", block[1], re.MULTILINE)))
+        return [textwrap.dedent(script) for script in found]
+
+    def job(self, name: str, branch: str = "integration", **env: str) -> tuple[int, str]:
+        """Run the steps of a job in a fresh clone, until one fails."""
+        work = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=self.tmp))
+        self.git("clone", "-q", "-b", branch, str(self.origin), str(work / "clone"), cwd=self.tmp)
+        files = {name: work / name for name in ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY")}
+        for path in files.values():
+            path.touch()
+        log, code = "", 0
+        for script in self.steps(name):
+            result = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script], cwd=work / "clone", check=False,
+                env={**self.env, "UPSTREAM_URL": str(self.up), "RUNNER_TEMP": str(work), **{k: str(v) for k, v in files.items()}, **env},
+                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+            log, code = log + result.stdout, result.returncode
+            if code:
+                break
+        self.outputs = dict(line.split("=", 1) for line in files["GITHUB_OUTPUT"].read_text().splitlines())
+        return code, log + files["GITHUB_STEP_SUMMARY"].read_text()
+
+    def published(self, name: str) -> str:
+        return self.git("rev-parse", name, cwd=self.origin)
+
+    def test_new_commits_are_checked_in_one_job_and_published_by_another(self) -> None:
+        new, before = self.upstream({"app.txt": "2\n"}), self.published("integration")
+        self.assertEqual(self.job("gates")[0], 0)
+        self.assertEqual(self.published("integration"), before)
+        self.assertEqual((self.outputs["changed"], self.outputs["upstream"]), ("true", new))
+        checked = {"CHECKED_UPSTREAM": self.outputs["upstream"], "CHECKED_TREE": self.outputs["tree"]}
+        code, log = self.job("publish", "develop", **checked)
+        self.assertEqual(code, 0, log)
+        self.assertEqual(self.published("integration^{tree}"), checked["CHECKED_TREE"])
+        self.assertEqual(self.published("upstream-mirror"), new)
+        self.assertEqual(self.job("gates")[0], 0)
+        self.assertNotIn("changed", self.outputs)
+
+    def test_a_failing_gate_publishes_nothing(self) -> None:
+        self.upstream({"broken-test": ""})
+        self.assertNotEqual(self.job("gates")[0], 0)
+        self.assertNotIn("changed", self.outputs)
+
+    def test_a_patch_that_needs_work_does_not_fail_the_job_but_a_failed_check_does(self) -> None:
+        self.git("switch", "-q", "-c", "fix/a", "upstream-mirror")
+        self.commit({"app.txt": "mine\n"}, "a")
+        self.git("push", "-q", "origin", "fix/a")
+        self.upstream({"app.txt": "theirs\n"})
+        code, log = self.job("patches")
+        self.assertEqual(code, 0, log)
+        self.assertIn("conflicts in app.txt", log)
+        self.assertNotEqual(self.job("patches", UPSTREAM_URL=str(self.tmp / "gone"))[0], 0)
+
+    def test_one_issue_reports_a_failure_and_is_closed(self) -> None:
+        calls = self.tmp / "calls"
+        gh = self.tmp / "bin/gh"
+        gh.parent.mkdir()
+        gh.write_text(f'#!/bin/sh\necho "$1 $2 $3" >> {calls}\n[ "$2" != list ] || {{ [ -z "$DISABLED" ] || exit 1; echo "$OPEN"; }}\n')
+        gh.chmod(0o755)
+        path = f"{gh.parent}{os.pathsep}{self.env['PATH']}"
+        for env, expected in (
+            ({"FAILED": "true"}, "issue create --title"),
+            ({"FAILED": "true", "OPEN": "7"}, "issue comment 7"),
+            ({"FAILED": "false", "OPEN": "7"}, "issue close 7"),
+            ({"FAILED": "false"}, "issue list --state"),
+            ({"FAILED": "true", "DISABLED": "1"}, "issue list --state"),
+        ):
+            with self.subTest(env):
+                calls.unlink(missing_ok=True)
+                code, log = self.job("report", PATH=path, TITLE="Upstream sync is failing", RUN_URL="url", **env)
+                self.assertEqual(code, 0, log)
+                self.assertEqual(calls.read_text().splitlines()[-1], expected)
+
+
 class InitTest(ForkCase):
     def setUp(self) -> None:
         super().setUp()
