@@ -262,6 +262,13 @@ class Git:
     def tracked_changes(self) -> list[str]:
         return self.lines("status", "--porcelain", "--untracked-files=no")
 
+    def leftovers(self) -> list[str]:
+        """Work that is in no commit: changed files, and files upstream never had. Files that only upstream
+        once had are left out, because restoring a protected file leaves those on purpose."""
+        untracked = self.paths("ls-files", "--others", "--exclude-standard", "-z")
+        unknown = {path for path in untracked if not self.run("log", "-1", "--format=%h", "--", path).stdout.strip()}
+        return [*self.tracked_changes(), *(path for path in untracked if path in unknown)]
+
 
 # ── Workbench ───────────────────────────────────────────────────────────────
 
@@ -453,6 +460,12 @@ class Workbench:
         """Run the gates in order, stopping at the first blocking failure."""
         report = GateReport()
         head = tree.out("rev-parse", "HEAD")
+        dirty = tree.leftovers()
+        if dirty:
+            # A file the user made and did not commit would let a gate pass on what would not be promoted.
+            report.failed = "clean"
+            say(f"-- gate clean: FAILED before the gates: uncommitted or untracked work where they run ({len(dirty)} entries)")
+            return report
         for gate in self.config.gates:
             if gate.name in skip:
                 say(f"-- gate {gate.name}: SKIPPED")

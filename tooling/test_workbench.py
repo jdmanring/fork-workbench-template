@@ -203,6 +203,17 @@ class SyncTest(ForkCase):
         self.assertEqual(len(self.tags()), 1)
         self.assert_no_leftovers()
 
+    def test_a_gate_cannot_pass_on_a_file_that_was_never_added(self) -> None:
+        self.configure(CONFIG.replace("test ! -e broken-test", "test -e marker"))
+        self.upstream({"app.txt": "2\n"})
+        self.fails("sync")
+        (self.staged() / "marker").write_text("here but untracked\n")
+        self.assertIn("-- gate clean: FAILED", self.fails("sync", "--continue"))
+        self.assertIn("marker", self.fails("sync", "--continue"))
+        self.assertIn("marker", self.fails("gates"))
+        self.assertNotIn("marker", self.git("ls-tree", "--name-only", "integration"))
+        self.assertNotIn("marker", self.git("ls-tree", "--name-only", "upstream-mirror"))
+
     def test_continue_runs_the_gates_again(self) -> None:
         self.upstream({"broken-test": "x\n"})
         self.fails("sync")
