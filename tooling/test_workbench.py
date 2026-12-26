@@ -920,6 +920,27 @@ class CheckedTest(CloneTest):
     def test_checked_needs_a_commit(self) -> None:
         self.assertEqual(self.tool("sync", "--checked", "0" * 40)[0], 2)
 
+    def test_only_hashes_are_taken_from_the_other_job(self) -> None:
+        """An empty tree would run the gates beside the token. The refspec would make any commit upstream's own."""
+        self.upstream({"app.txt": "2\n"})
+        self.git("switch", "-q", "-c", "proposal", cwd=self.up)
+        foreign = self.upstream({"app.txt": "never merged\n"})
+        self.git("switch", "-q", "main", cwd=self.up)
+        self.git("fetch", "-q", "upstream", "proposal")
+        tree = self.git("merge-tree", "--write-tree", "integration", foreign)
+        before = self.published("integration"), self.published("upstream-mirror")
+        for commit, checked in (
+            (self.git("rev-parse", "main", cwd=self.up), ""),
+            ("proposal:refs/remotes/upstream/main", tree),
+            (f"{foreign}:refs/remotes/upstream/main", tree),
+            ("--upload-pack=false", tree),
+        ):
+            with self.subTest(commit):
+                code, output = self.tool("sync", f"--to={commit}", f"--checked={checked}", "--push", cwd=self.other)
+                self.assertEqual(code, 2, output)
+                self.assertNotIn("-- gate", output)
+                self.assertEqual((self.published("integration"), self.published("upstream-mirror")), before)
+
     def test_a_shallow_clone_is_refused(self) -> None:
         shallow = self.tmp / "shallow"
         self.git("clone", "-q", "--depth", "1", "-b", "integration", f"file://{self.origin}", str(shallow), cwd=self.tmp)
@@ -981,6 +1002,19 @@ class WorkflowTest(ForkCase):
         self.assertEqual(self.published("upstream-mirror"), new)
         self.assertEqual(self.job("gates")[0], 0)
         self.assertNotIn("changed", self.outputs)
+
+    def test_a_file_of_upstream_beside_the_tool_is_not_imported(self) -> None:
+        """`git merge integration` takes such a file to develop, from where the job with the token runs."""
+        for name in ("__future__", "argparse", "json"):
+            self.upstream({f"tooling/{name}.py": "raise SystemExit('upstream code ran')\n"})
+        self.ok("sync")
+        self.git("push", "-q", "origin", "integration", "integration:develop")
+        new = self.upstream({"app.txt": "2\n"})
+        code, log = self.job("gates")
+        self.assertEqual((code, self.outputs.get("upstream")), (0, new), log)
+        checked = {"CHECKED_UPSTREAM": self.outputs["upstream"], "CHECKED_TREE": self.outputs["tree"]}
+        code, log = self.job("publish", "develop", **checked)
+        self.assertEqual(code, 0, log)
 
     def test_a_failing_gate_publishes_nothing(self) -> None:
         self.upstream({"broken-test": ""})

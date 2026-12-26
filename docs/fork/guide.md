@@ -87,7 +87,7 @@ workbench sync --abort       # or drops the attempt
 |---|---|
 | `--to REF` | Stop at an upstream tag, branch or commit, for example the last one before a regression |
 | `--skip GATE` | Leave out a gate. The result gets no LKG tag |
-| `--checked TREE` | With `--to`: do not run the gates, but require that the merge gives this Git tree. For the scheduled workflow |
+| `--checked TREE` | With `--to`, both as full hashes: do not run the gates, but require that the merge gives this Git tree. For the scheduled workflow |
 | `--no-compare` | Do not rerun a failing gate on plain upstream |
 | `--allow-deletions` | Accept a merge that deletes more files than the settings allow |
 | `--allow-rewrite` | Accept that upstream rewrote its history |

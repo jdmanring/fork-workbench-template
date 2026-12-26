@@ -20,7 +20,13 @@ are working in is never switched, and a gate sees committed files only.
 Needs Python 3.11 and Git 2.38, and nothing else.
 """
 
-from __future__ import annotations
+import sys
+
+if __name__ == "__main__" and not sys.flags.safe_path:
+    # Python looks here first, and upstream can add a file such as tooling/json.py. It would run
+    # instead of the standard library, also in the job that holds the token. This is why there is
+    # no "from __future__ import" above: that is an import from the same place.
+    del sys.path[0]
 
 import argparse
 import contextlib
@@ -33,7 +39,6 @@ import re
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 import tomllib
@@ -136,7 +141,8 @@ def build_section(cls: type, table: Any, where: str) -> Any:
             raise WorkbenchError(
                 f"{where} has an unknown setting {key!r}; known: {', '.join(sorted(known))}"
             )
-        kind = str(known[key].type)
+        declared = known[key].type
+        kind = declared.__name__ if isinstance(declared, type) else str(declared)
         if kind.startswith("tuple[str"):
             valid = isinstance(value, list) and all(isinstance(v, str) and v for v in value)
         elif kind == "bool":
@@ -349,7 +355,7 @@ class Workbench:
         self.cache = cache / "fork-workbench" / f"{name}-{key}"
 
     @classmethod
-    def open(cls, start: Path) -> Workbench:
+    def open(cls, start: Path) -> "Workbench":
         found = Git(start).run("rev-parse", "--show-toplevel", check=False)
         if found.returncode != 0:
             raise WorkbenchError(f"{start} is not inside a Git working tree")
@@ -569,7 +575,7 @@ class Workbench:
             "diff", "--name-only", "-z", base.stdout.split()[0], target, "--", *self.config.protected
         )
 
-    def finish_sync(self, staged: Staged, integration: str, target: str, args: argparse.Namespace) -> int:
+    def finish_sync(self, staged: "Staged", integration: str, target: str, args: argparse.Namespace) -> int:
         c = self.config
         if not args.allow_deletions:
             self.guard_deletions(staged, integration)
@@ -602,7 +608,7 @@ class Workbench:
             return self.push_mirror()
         return 0
 
-    def guard_deletions(self, staged: Staged, before: str) -> None:
+    def guard_deletions(self, staged: "Staged", before: str) -> None:
         c = self.config
         deleted = staged.tree.paths("diff", "--name-only", "--diff-filter=D", "-M", "-z", before, "HEAD")
         total = len(self.git.paths("ls-tree", "-r", "--name-only", "-z", before))
@@ -1458,8 +1464,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             stream.reconfigure(errors="backslashreplace")  # A file name need not be valid text.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # Run the cleanup, and stop a running gate.
     args = make_parser().parse_args(argv)
-    if getattr(args, "checked", None) and not args.to:
-        make_parser().error("--checked needs --to")
+    # The job that ran upstream's code chose both. An empty tree would run the gates here, beside the
+    # token, and a refspec in --to would replace the ref that the commit is compared with.
+    hashes = (getattr(args, "checked", None), getattr(args, "to", None))
+    if hashes[0] is not None and not all(re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", v or "") for v in hashes):
+        make_parser().error("--checked needs the full hash of a tree, and --to with the full hash of a commit")
     try:
         return dispatch(args)
     except WorkbenchError as error:
