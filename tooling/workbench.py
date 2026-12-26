@@ -509,10 +509,12 @@ class Workbench:
         if wanted is None:
             return tip
         fetched = self.git.run("fetch", "--quiet", "--no-tags", self.config.upstream_remote, wanted, check=False)
-        commit = self.git.commit("FETCH_HEAD") if fetched.returncode == 0 else self.git.commit(wanted)
-        if commit is None:
-            raise WorkbenchError(f"upstream has no branch, tag or commit {wanted!r}")
-        return commit
+        if fetched.returncode != 0:
+            raise WorkbenchError(
+                f"upstream has no branch, tag or commit {wanted!r}. Only upstream's own can be named: "
+                f"a local branch would put the fork's commits on {self.config.branches.mirror}."
+            )
+        return self.git.out("rev-parse", "--verify", "--end-of-options", "FETCH_HEAD^{commit}")
 
     def sync(self, args: argparse.Namespace) -> int:
         c = self.config
@@ -543,7 +545,10 @@ class Workbench:
             self.move_branch(c.branches.mirror, target, mirror)
         if self.git.is_ancestor(target, integration):
             say(f"{c.branches.integration} already contains upstream {self.git.short(target)}.")
-            return self.push_mirror() if args.push else 0
+            if args.push:
+                self.push(c.branches.integration, None)
+                return self.push_mirror()
+            return 0
 
         count = self.git.count(target, f"^{integration}")
         say(f"Merging {plural(count, 'upstream commit')} up to {self.git.short(target)}")
@@ -954,7 +959,9 @@ class Workbench:
             "--format=%(refname:short) %(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)",
             "refs/tags/LKG-*",
         )
-        return [(name, sha) for name, sha in (row.split(" ") for row in rows)]
+        # A fetch of upstream brings its tags too. Only the fork's own tags say what it checked.
+        theirs = {f"refs/tags/{name}" for name in self.git.lines("tag", "--list", f"{self.config.upstream_remote}/*")}
+        return [(name, sha) for name, sha in (row.split(" ") for row in rows) if f"refs/tags/{name}" not in theirs]
 
     def rollback(self, args: argparse.Namespace) -> int:
         name = self.config.branches.integration

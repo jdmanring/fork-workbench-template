@@ -303,6 +303,19 @@ class SyncTest(ForkCase):
         refs = self.git("for-each-ref", "--format=%(refname:short)", cwd=self.origin).splitlines()
         self.assertEqual(sorted(refs), sorted(["integration", "upstream-mirror", *self.tags()]))
 
+    def test_a_push_after_an_unpushed_sync_publishes_the_sync(self) -> None:
+        new = self.upstream({"app.txt": "2\n"})
+        self.ok("sync")
+        self.ok("sync", "--push")
+        self.assertEqual(self.git("rev-parse", "integration", cwd=self.origin), self.sha("integration"))
+        self.assertEqual(self.git("rev-parse", "upstream-mirror", cwd=self.origin), new)
+
+    def test_a_target_that_upstream_lacks_is_refused(self) -> None:
+        self.commit({"fork/only.txt": "mine\n"}, "fork only")
+        mirror = self.sha("upstream-mirror")
+        self.assertIn("upstream has no branch, tag or commit 'develop'", self.fails("sync", "--to", "develop"))
+        self.assertEqual(self.sha("upstream-mirror"), mirror)
+
     def test_a_refused_mirror_is_a_failure(self) -> None:
         hook = self.origin / "hooks/update"
         hook.write_text("#!/bin/sh\ncase $1 in *mirror*) exit 1;; esac\n")
@@ -1148,6 +1161,12 @@ class RollbackTest(ForkCase):
         self.upstream({"app.txt": "3\n"})
         self.ok("sync")
         return first, self.sha("integration")
+
+    def test_rollback_ignores_tags_that_the_fork_did_not_name(self) -> None:
+        first, second = self.sync_twice()
+        self.git("tag", "LKG-29991231-235959", second)  # A tag that no workbench command made.
+        self.ok("rollback", "--yes")
+        self.assertEqual(self.sha("integration"), first)
 
     def test_default_undoes_the_newest_sync(self) -> None:
         first, _ = self.sync_twice()
