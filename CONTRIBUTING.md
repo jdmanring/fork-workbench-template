@@ -10,6 +10,12 @@ This file is about the template itself. For work in a fork that uses it, see [do
 - Every change in behavior MUST come with a test that fails without it.
 - `init` copies `docs/fork/`, the script and `sync-upstream.yml` into forks. Nothing else in this repository reaches them.
 
+## Releases
+
+- [ ] Raise `VERSION` in `tooling/workbench.py`. A change that an existing `workbench.toml`, workflow or command does not survive raises the first number, or the second one before 1.0.
+- [ ] Tag the commit `v<VERSION>` on `main`.
+- [ ] Write a release note that says what breaks and how to update.
+
 ## Checks
 
 ```bash

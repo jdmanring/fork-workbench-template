@@ -212,7 +212,18 @@ Upstream's own workflows reach `integration` and can read secrets of the reposit
 
 GitHub disables the schedule of a public repository after 60 days without activity in it.
 
+## Adopt the workbench in a fork that has these branches
+
+- [ ] Run `init` in a clone, as the README of the template shows. It finds `upstream-mirror` and `integration`, and puts its files on the new branch `fork/workbench`. It replaces an older `sync-upstream.yml` there, keeps your files in `docs/fork/`, and changes no other branch.
+- [ ] On `fork/workbench`, remove the scripts that this replaces, for example `git rm -r tooling/sync-upstreams`.
+- [ ] Copy the old list of protected files and the old gates to `workbench.toml`.
+- [ ] Run `workbench gates`. It MUST pass.
+- [ ] Merge `fork/workbench` into `integration`, and `integration` into `develop`.
+- [ ] Run `workbench check`. Expect findings if patches were not tested against upstream before.
+
 ## Update the workbench
+
+`workbench --version` names the version in the fork. Read the release notes of the template from there to the new version: they say what breaks and what to change.
 
 ```bash
 git switch integration

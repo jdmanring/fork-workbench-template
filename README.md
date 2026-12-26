@@ -21,7 +21,7 @@ python3 tooling/workbench.py gates      # they must pass before the first sync
 python3 tooling/workbench.py sync
 ```
 
-`init` creates the branches `upstream-mirror`, `integration` and `develop`, and commits the script, its settings, a workflow and the documentation in `docs/fork/`. It leaves your existing branches alone, and stops if upstream already has a file by one of those names.
+`init` creates the branches `upstream-mirror`, `integration` and `develop`, and commits the script, its settings, a workflow and the documentation in `docs/fork/`. It leaves your existing branches alone, and stops if upstream already has a file by one of those names. In a fork that has these branches, it puts its files on `fork/workbench` for you to review.
 
 ## How it works
 

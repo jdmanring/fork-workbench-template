@@ -44,6 +44,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+VERSION = "0.1.0"
 CONFIG_NAME = "workbench.toml"
 
 # Git exports these inside hooks. Any of them would point the commands below at
@@ -1164,6 +1165,7 @@ def merge_commit(tree: Git, base: str, source: str, message: str, protected: Seq
 
 # ── Setup ───────────────────────────────────────────────────────────────────
 
+SETUP_BRANCH = "fork/workbench"  # Where init puts its files in a fork that has the branches already.
 SHIPPED = ("tooling/workbench.py", ".github/workflows/sync-upstream.yml", "docs/fork")
 
 CONFIG_TEXT = """\
@@ -1255,11 +1257,16 @@ def init(args: argparse.Namespace) -> int:
     if absent:
         raise WorkbenchError(f"{template} is not a complete copy of the template: no {', '.join(absent)}")
     names = Branches()
-    taken = [name for name in (names.mirror, names.integration) if git.branch(name)]
-    if taken:
-        raise WorkbenchError(f"already set up: branch {', '.join(taken)} exists")
-
     config = Config(upstream_remote=args.remote)
+    # Look on origin too: a fresh clone has no local copies of these branches.
+    integration, mirror = (Workbench(git, config).find(name) for name in (names.integration, names.mirror))
+    if bool(integration) != bool(mirror):
+        raise WorkbenchError(f"only one of {names.mirror} and {names.integration} exists; create or rename the other first")
+    if integration and git.lines("ls-tree", "--name-only", integration, "--", CONFIG_NAME):
+        raise WorkbenchError(f"already set up: {names.integration} has a {CONFIG_NAME}")
+    if integration and git.branch(SETUP_BRANCH):
+        raise WorkbenchError(f"branch {SETUP_BRANCH} exists already; merge or delete it first")
+
     if args.remote in git.lines("remote"):
         if args.upstream and args.upstream != git.out("remote", "get-url", args.remote):
             raise WorkbenchError(f"remote {args.remote!r} already points to {git.out('remote', 'get-url', args.remote)}")
@@ -1277,24 +1284,31 @@ def init(args: argparse.Namespace) -> int:
     bench = Workbench(git, replace(config, upstream_branch=branch))
     upstream = bench.fetch_upstream()
 
-    with bench.temporary_checkout(upstream) as tree:
+    with bench.temporary_checkout(integration or upstream) as tree:
         clash = [name for name in (*SHIPPED, CONFIG_NAME) if (tree.root / name).exists()]
-        if clash:
+        if clash and not integration:
             raise WorkbenchError(f"upstream already has {', '.join(clash)}, which this would overwrite")
         gates = detect_gates(tree.root)
         for name in SHIPPED:
-            source, target = template / name, tree.root / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if source.is_dir():
-                shutil.copytree(source, target)
-            else:
-                shutil.copy2(source, target)
+            source = template / name
+            for file in [source] if source.is_file() else [f for f in source.rglob("*") if f.is_file()]:
+                target = tree.root / file.relative_to(template)
+                if target.exists() and source.is_dir():
+                    continue  # The fork's own notes and drafts.
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(file, target)
         text = CONFIG_TEXT.format(remote=json.dumps(args.remote), branch=json.dumps(branch), gates=gate_text(gates))
         parse_config(text)
         (tree.root / CONFIG_NAME).write_text(text, encoding="utf-8")
         tree.run("add", "--force", "--", *SHIPPED, CONFIG_NAME)
-        tree.run("commit", "--quiet", "-m", "Add the fork workbench", quiet_hooks=True)
+        tree.run("commit", "--quiet", "-m", f"Add the fork workbench {VERSION}", quiet_hooks=True)
         commit = tree.out("rev-parse", "HEAD")
+    if integration:
+        git.run("branch", "--no-track", SETUP_BRANCH, commit)
+        say(f"This fork has the branches already. Created {SETUP_BRANCH} on top of {names.integration}; nothing else changed.")
+        say(f"Next: git switch {SETUP_BRANCH}, review {CONFIG_NAME} and 'git diff {names.integration}', "
+            f"then merge it into {names.integration}")
+        return 0
     git.run("branch", "--no-track", names.mirror, upstream)
     git.run("branch", "--no-track", names.integration, commit)
     say(f"Created {names.mirror} at {git.short(upstream)} ({args.remote}/{branch}) and {names.integration} on top of it.")
@@ -1345,6 +1359,7 @@ def add_staged_options(parser: argparse.ArgumentParser) -> None:
 
 def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Maintain a fork whose changes are meant to go upstream.")
+    parser.add_argument("--version", action="version", version=f"workbench {VERSION}")
     commands = parser.add_subparsers(dest="command", required=True)
 
     setup = commands.add_parser("init", help="set up the branches, settings and files in a fork")

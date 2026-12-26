@@ -912,6 +912,42 @@ class InitTest(ForkCase):
         self.assertIn("would overwrite", self.fails("init", "--upstream", str(self.up), cwd=self.new))
         self.assertEqual(self.git("branch", "--format=%(refname:short)", cwd=self.new), "main")
 
+    def test_a_fork_that_has_the_branches_gets_a_branch_to_review(self) -> None:
+        # An older layout: the branches, an earlier workflow, and drafts of the fork.
+        self.git("switch", "-q", "integration")
+        self.git("rm", "-q", "workbench.toml")
+        self.commit({".github/workflows/sync-upstream.yml": "old\n", "docs/fork/README.md": "ours\n"}, "old layout")
+        self.git("push", "-q", "origin", "integration", "upstream-mirror", "develop")
+        for where in ("local branches", "fresh clone"):
+            with self.subTest(where):
+                clone = self.fork
+                if where == "fresh clone":
+                    clone = self.new
+                    self.git("clone", "-q", str(self.origin), str(clone), cwd=self.tmp)
+                before = self.git("for-each-ref", "refs/heads", cwd=clone)
+                self.assertIn("nothing else changed", self.ok("init", "--upstream", str(self.up), cwd=clone))
+                after = self.git("for-each-ref", "refs/heads", cwd=clone).splitlines()
+                self.assertEqual([r for r in after if not r.endswith("refs/heads/fork/workbench")], before.splitlines())
+                show = lambda name: self.git("show", f"fork/workbench:{name}", cwd=clone)  # noqa: B023
+                self.assertIn("Sync upstream", show(".github/workflows/sync-upstream.yml"))
+                self.assertEqual(show("docs/fork/README.md"), "ours")
+                self.assertIn("Runbook", show("docs/fork/runbook.md"))
+                self.assertIn("[[gate]]", show("workbench.toml"))
+                self.assertIn("exists already", self.fails("init", cwd=clone))
+
+    def test_the_script_names_its_version(self) -> None:
+        self.assertEqual(self.ok("--version", cwd=self.tmp).strip(), f"workbench {workbench.VERSION}")
+
+    def test_a_fresh_clone_of_a_fork_is_already_set_up(self) -> None:
+        self.git("push", "-q", "origin", "integration", "upstream-mirror")
+        self.git("clone", "-q", str(self.origin), str(self.new), cwd=self.tmp)
+        self.assertIn("already set up", self.fails("init", "--upstream", str(self.up), cwd=self.new))
+
+    def test_half_a_layout_is_refused(self) -> None:
+        self.clone()
+        self.git("branch", "integration", cwd=self.new)
+        self.assertIn("only one of", self.fails("init", "--upstream", str(self.up), cwd=self.new))
+
     @unittest.skipUnless((TOOL.parents[1] / ".git").exists(), "the template is not a Git checkout")
     def test_refuses_to_run_in_the_template(self) -> None:
         self.assertIn("template itself", self.fails("init", cwd=TOOL.parent))
