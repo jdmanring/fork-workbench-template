@@ -4,7 +4,7 @@ Turn an upstream project into a fork that you can maintain and publish, without 
 
 - **Take in upstream.** New commits are merged, checked by your own gates, and accepted only if they pass.
 - **Curate the changes.** Each change is a branch of its own, tested against the newest upstream and ready to be sent there.
-- **Publish the result.** `main` is upstream plus the changes you chose, tested as a whole and tagged. It can carry upstream's name or [a new one](docs/fork/guide.md#publish-the-fork-under-a-new-name).
+- **Publish the result.** `main` is upstream plus the changes you chose, tested as a whole and tagged. Once it has users, [bug reports come to you](docs/fork/guide.md#give-the-fork-its-own-identity) and not to upstream, under its name or your own.
 
 One Python script does the work. It needs Python 3.11 and Git 2.38, installs nothing, and never switches the branch you have checked out.
 

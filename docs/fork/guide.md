@@ -139,14 +139,45 @@ The gates run on the merge result, not on `develop`, because a hotfix on `main` 
 
 For a hotfix, branch from `main`, merge it there, and cherry-pick it to `develop`.
 
-## Publish the fork under a new name
+## Give the fork its own identity
 
-`main` can be a product of its own: upstream, converted to your name, with the patches you chose. Patches stay in upstream's form, so they can still be sent there.
+Upstream cannot fix a bug in code that it has never seen. When other people use the fork, their reports MUST reach you first. You then decide what is upstream's.
+
+| The fork has | Do |
+|---|---|
+| A few patches, used only by you | Nothing |
+| Users other than you | Step 1 |
+| Changes that upstream would not recognize, or releases of its own | Steps 1 and 2 |
+
+All of this is fork-only work on `integration`. Record it in [changes-from-upstream.md](changes-from-upstream.md).
+
+### Step 1: receive the reports
+
+- [ ] Switch on Issues in the fork. GitHub switches them off in a new fork, which sends users to upstream.
+- [ ] Change where the program and the project send people: bug tracker, support and chat links, `SECURITY.md`, and `.github/ISSUE_TEMPLATE/`.
+- [ ] Change what the program contacts by itself: update checks, crash reports, telemetry, and files that it loads from upstream's servers. An update check that still asks upstream replaces your fork with upstream's version.
+- [ ] Mark the version, for example `2.4.1+fork.3`, and show it in the output of `--version` and in crash reports.
+- [ ] Say at the top of the README that this is a fork, and where to report problems.
+- [ ] Add a gate, because each sync can bring such an address back:
+
+  ```toml
+  [[gate]]
+  name = "contacts"
+  run = "! git grep -nIiE 'github[.]com/OWNER/PROJECT|project[.]example' -- ':!LICENSE' ':!NOTICE' ':!CHANGELOG.md' ':!docs/fork' ':!workbench.toml'"
+  ```
+
+  Put upstream's repository and domains there. Exclude files where the address is right, such as credits.
+
+Before you send a report on to upstream, reproduce it on `upstream-mirror`.
+
+### Step 2: use a name of your own
 
 - [ ] Read upstream's license and trademark rules. Keep its copyright and license notices; a new name does not remove them.
-- [ ] Rename on `integration`, as fork-only work: directories with `git mv` in one commit, then names in the text, package metadata, icons and links.
+- [ ] Change what users see and install: program name, package name, icon, and the directories for settings and data. The last two keep both programs apart on one computer.
+- [ ] Leave internal names as they are. Each renamed line conflicts whenever upstream changes it, and nobody reports a bug because of the name of a function.
+- [ ] If you do rename a directory, use `git mv` in a commit of its own. Upstream's changes, and files that it adds, then follow to the new place.
 - [ ] Add files that you replaced completely, such as `README.md`, to `protected`.
-- [ ] Add a gate that finds the old name. List the files where it has to stay:
+- [ ] If the old name must not appear at all, add a gate for it:
 
   ```toml
   [[gate]]
@@ -154,12 +185,9 @@ For a hotfix, branch from `main`, merge it there, and cherry-pick it to `develop
   run = "! git grep -nIi 'oldname' -- ':!LICENSE' ':!NOTICE' ':!docs/fork' ':!workbench.toml'"
   ```
 
-- [ ] Record the rename in [changes-from-upstream.md](changes-from-upstream.md).
-- [ ] Choose what goes in: `patches.branches`, `ignore` and `order` select the branches that `build` combines.
+When one of these gates fails after a sync, its output shows the lines. Change them in the worktree, commit, and run `workbench sync --continue`.
 
-A sync then moves upstream's changes, and files that it adds, into the renamed directories. New lines can still bring the old name. The gate stops there and shows them. Change them in the worktree, commit, and run `workbench sync --continue`.
-
-Rename as little as you can. A conflict follows whenever upstream changes a line that you renamed.
+Patches stay in upstream's form, so they can still be sent there. `patches.branches`, `ignore` and `order` select which of them `build` puts into your version.
 
 ## Undo a sync
 

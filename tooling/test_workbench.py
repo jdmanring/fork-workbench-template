@@ -721,6 +721,21 @@ class BuildTest(PatchCase):
 class RenamedForkTest(PatchCase):
     """A fork that is published under a name of its own."""
 
+    def documented_gate(self, name: str) -> str:
+        guide = (TOOL.parents[1] / "docs/fork/guide.md").read_text(encoding="utf-8")
+        gate = next(block for block in guide.split("```") if f'name = "{name}"' in block)
+        return textwrap.dedent(gate.removeprefix("toml"))
+
+    def test_an_address_of_upstream_does_not_come_back(self) -> None:
+        self.configure(self.documented_gate("contacts"))
+        self.commit({"LICENSE": "https://github.com/owner/project\n"}, "credit where it belongs")
+        self.ok("gates")
+        self.upstream({"help.txt": "Report bugs at https://github.com/Owner/Project/issues\n"})
+        self.assertIn("help.txt:1:Report bugs", self.fails("sync", "--no-compare"))
+        self.commit({"help.txt": "Report bugs at https://github.com/me/fork/issues\n"}, "Reports come here", self.staged())
+        self.ok("sync", "--continue")
+        self.assertIn("me/fork", self.show("integration:help.txt"))
+
     def test_upstream_and_patches_follow_the_new_name(self) -> None:
         body = "".join(f"def f{i}():\n    return {i}\n\n" for i in range(20))
         old = {"oldname/core.py": 'NAME = "oldname"\n\n' + body, "oldname/cli.py": "import oldname.core\n\n" + body}
@@ -728,9 +743,7 @@ class RenamedForkTest(PatchCase):
         self.ok("sync")
         self.git("mv", "oldname", "newname")
         self.commit({name.replace("old", "new"): text.replace("oldname", "newname") for name, text in old.items()}, "Rename")
-        guide = (TOOL.parents[1] / "docs/fork/guide.md").read_text(encoding="utf-8")
-        gate = next(block for block in guide.split("```") if 'name = "old-name"' in block)
-        self.configure(textwrap.dedent(gate.removeprefix("toml")))
+        self.configure(self.documented_gate("old-name"))
         self.patch("fix/f3", {"oldname/core.py": old["oldname/core.py"].replace("return 3\n", "return 33\n")})
 
         self.upstream({
@@ -1022,8 +1035,11 @@ class DocsTest(unittest.TestCase):
 
     def test_links_lead_somewhere(self) -> None:
         for page in [*self.ROOT.glob("*.md"), *self.ROOT.glob("docs/**/*.md")]:
-            for target in re.findall(r"\]\((?!https?:)([^)#]+)", page.read_text(encoding="utf-8")):
+            for target, anchor in re.findall(r"\]\((?!https?:)([^)#]+)#?([^)]*)", page.read_text(encoding="utf-8")):
                 self.assertTrue((page.parent / target).exists(), f"{page.name}: {target}")
+                if anchor:
+                    headings = re.findall(r"^#+ (.+)$", (page.parent / target).read_text(encoding="utf-8"), re.M)
+                    self.assertIn(anchor, [re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-") for h in headings])
 
     def test_the_example_draft_has_the_default_sections_and_is_not_ready(self) -> None:
         example = (self.ROOT / "docs/fork/upstream/pr-drafts/example-pr-draft.md").read_text(encoding="utf-8")
