@@ -1,58 +1,38 @@
-# Upstream Issue Draft: example-fix
+# Issue draft: fix/example
 
-**File on:** `<upstream-org>/<project>`
-**Related PR draft:** `docs/fork/upstream/pr-drafts/example-fix.md`
-**Branch:** `fix/example-fix`
-**Type:** Bug
-**References:** Related to #NNN (if applicable)
+<!-- Copy this file to the branch name with "/" replaced by "-", here fix-example.md.
+     Use upstream's own issue template instead of the body below if there is one. -->
 
----
+**File on:** [upstream project]
+**Branch:** `fix/example`
 
 ## Title
 
-`[Component] Short description of the broken behavior`
+`[Short description of the broken behavior]`
 
----
+## Body: bug
 
-## Body
+**Version, system and install method:** [for example 2.4.1, Debian 13, pip]
 
-<!-- BUG REPORT — paste below into the upstream new-issue form -->
+**Steps to reproduce:**
 
-**Install method:** Docker | manual | WSL | native
-
-**OS / device:** [e.g. "Ubuntu 22.04, X11, AMD Radeon" or "macOS 14.4, M1" or "Windows 11, RTX 4080"]
-
-**Browser (if applicable):** Chrome | Firefox | Safari | n/a
-
-**Steps to Reproduce:**
-1. [First action]
+1. [First action, from a defined state]
 2. [Second action]
-3. [What you observe]
 
-**Expected:** [What should have happened]
+**Expected:** [what should happen]
 
-**Actual:** [What actually happened]
+**Actual:** [what happens instead]
 
-**Logs / Error Output:**
+**Output:**
+
 ```
-[paste relevant log lines or console errors — not a paraphrase]
+[the error text itself]
 ```
 
-**Additional context:** [GPU type, backend, config state, etc.]
+## Body: feature
 
----
+**Problem:** [what cannot be done today, and who needs it]
 
-<!-- FEATURE REQUEST — use this instead of the bug template above for enhancements
+**Proposal:** [what would be different]
 
-**Area:** [which component or subsystem]
-
-**Problem / Motivation:**
-[What gap or pain point does this address? Be specific.]
-
-**Proposed Solution:**
-[What would you add/change/remove? What does the user experience look like after?]
-
-**Alternatives Considered:**
-[What else did you consider and why did you rule it out?]
-
--->
+**Alternatives:** [what else was considered, and why it is worse]

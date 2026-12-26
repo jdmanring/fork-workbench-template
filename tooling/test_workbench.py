@@ -8,13 +8,17 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
+from dataclasses import fields
 from pathlib import Path
+
+import workbench
 
 TOOL = Path(__file__).resolve().with_name("workbench.py")
 
@@ -807,6 +811,38 @@ class InitTest(ForkCase):
     @unittest.skipUnless((TOOL.parents[1] / ".git").exists(), "the template is not a Git checkout")
     def test_refuses_to_run_in_the_template(self) -> None:
         self.assertIn("template itself", self.fails("init", cwd=TOOL.parent))
+
+
+class DocsTest(unittest.TestCase):
+    ROOT = TOOL.parents[1]
+
+    def test_every_setting_and_command_is_documented(self) -> None:
+        guide = (self.ROOT / "docs/fork/guide.md").read_text(encoding="utf-8")
+        for section in (workbench.Config, workbench.Branches, workbench.Patches, workbench.Gate):
+            for setting in fields(section):
+                if setting.name not in ("branches", "patches", "gates"):
+                    self.assertTrue(f"`{setting.name}`" in guide, setting.name)
+        documented = guide + (self.ROOT / "README.md").read_text(encoding="utf-8")
+        parser = workbench.make_parser()
+        commands = next(a for a in parser._actions if a.dest == "command").choices
+        for name, command in commands.items():
+            self.assertRegex(documented, rf"`(workbench )?{name}\b")
+            for option in command._option_string_actions:
+                # The rest explain themselves in --help.
+                if option not in ("-h", "--help", "--yes", "--remote", "--branch", "--json"):
+                    self.assertTrue(option in documented, f"{name} {option}")
+
+    def test_links_lead_somewhere(self) -> None:
+        for page in [*self.ROOT.glob("*.md"), *self.ROOT.glob("docs/**/*.md")]:
+            for target in re.findall(r"\]\((?!https?:)([^)#]+)", page.read_text(encoding="utf-8")):
+                self.assertTrue((page.parent / target).exists(), f"{page.name}: {target}")
+
+    def test_the_example_draft_has_the_default_sections_and_is_not_ready(self) -> None:
+        example = (self.ROOT / "docs/fork/upstream/pr-drafts/example-pr-draft.md").read_text(encoding="utf-8")
+        found = workbench.draft_problems(example, workbench.Patches().pr_sections)
+        self.assertEqual(len(found), 2, found)
+        self.assertIn("no issue number", found[0])
+        self.assertIn("placeholders", found[1])
 
 
 class RollbackTest(ForkCase):

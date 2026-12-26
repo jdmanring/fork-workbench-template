@@ -1,60 +1,21 @@
-# Contributing to This Fork
+# Contributing to the template
 
-This repository is a **contribution workbench** — a fork used to develop and stage upstream pull requests. It is not the upstream source.
+This file is about the template itself. For work in a fork that uses it, see [docs/fork/guide.md](docs/fork/guide.md).
 
-## Reporting Bugs
+## Rules
 
-If you found a bug:
+- `tooling/workbench.py` MUST run with the standard library of Python 3.11 alone.
+- A command MUST NOT change the user's checkout, except to move a branch that is checked out and has no conflicting changes.
+- A failure MUST end in a non-zero exit status and a message that names the next step.
+- Every change in behavior MUST come with a test that fails without it.
+- `init` copies `docs/fork/`, the script and `sync-upstream.yml` into forks. Nothing else in this repository reaches them.
 
-1. **Check if it exists upstream first.** This fork may be behind the latest upstream release.
-2. **File the issue on the upstream repo** if the bug exists there too.
-3. **File the issue on this fork** if:
-   - The bug was introduced by a fork-specific change
-   - You're unsure whether it exists upstream
-   - You want to help fix it in this fork before it goes upstream
+## Checks
 
-## Submitting Fixes
-
-All fixes default to **upstream-candidate** — they are staged as pull requests targeting the upstream repository.
-
-### Mandatory Protocol (for AI agents and humans)
-
-To prevent contamination and technical debt, all contributions MUST follow the step-by-step execution sequence defined in `docs/contribution-protocol.md`. This protocol is the authoritative guide for ensuring a clean, single-purpose contribution.
-
-### Workflow
-
-1. Create an issue on this fork (or reference an existing one)
-2. Branch from `upstream-mirror` (never from `develop`)
-3. Make your changes — single clean commit preferred
-4. Cherry-pick to `develop` so the fix is live in the working branch
-5. Stay on the branch — it's the upstream PR staging
-6. Update `docs/fork/upstream/pr-status.md`
-
-### What NOT to include
-
-- Fork-specific tooling or CI changes
-- References to internal paths, usernames, or tokens
-- Changes to `tooling/sync-upstreams/` or `docs/fork/`
-
-## Fork-Only Work
-
-A narrow category of work is fork-only (never goes upstream):
-- Sync pipeline scripts and CI
-- Fork management documentation
-- Fork-specific configuration
-
-If you're unsure whether something is fork-only, treat it as upstream-candidate.
-
-## Branch Architecture
-
-```
-upstream/main → upstream-mirror → integration → develop → main
-                                   ↑
-                             contribution branches
+```bash
+python3 tooling/test_workbench.py                      # all tests, about 40 seconds
+python3 tooling/test_workbench.py SyncTest             # one class
+python3 tooling/test_workbench.py SyncTest.test_abort  # one test
 ```
 
-See `FORK_WORKBENCH_TEMPLATE.md` for the full branch map and rules.
-
-## Questions?
-
-Open an issue with the `question` label.
+The tests create real repositories in the temporary directory and run the script on them. They use no network.

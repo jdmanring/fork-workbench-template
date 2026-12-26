@@ -1,27 +1,22 @@
-# Fork Management
+# Fork management
 
-> Navigation hub for fork-specific documentation. This directory contains files that manage the fork/upstream relationship. None of these files exist upstream.
+This directory belongs to the fork. Upstream does not have it, and a sync never changes it.
 
-## Files
+| File | Purpose |
+|---|---|
+| [guide.md](guide.md) | Branches, daily work, settings, scheduled sync |
+| [filing-guide.md](filing-guide.md) | Writing issues and pull requests that upstream accepts |
+| [runbook.md](runbook.md) | What to do about each error message |
+| [changes-from-upstream.md](changes-from-upstream.md) | Why the fork differs where it does so on purpose |
+| [upstream/pr-status.md](upstream/pr-status.md) | State of every patch branch, partly generated |
+| [upstream/issue-drafts/](upstream/issue-drafts/), [upstream/pr-drafts/](upstream/pr-drafts/) | Text to file upstream, one file per patch branch |
 
-| File | Purpose | Who reads it |
-|------|---------|-------------|
-| [issue-tracker.md](./issue-tracker.md) | Maps issues to branches, tracks labels and status | Agents and contributors filing upstream PRs |
-| [changes-from-upstream.md](./changes-from-upstream.md) | Master record of every deliberate divergence from upstream | Pipeline maintainers, contributors checking if a file is protected |
-| [upstream/pr-status.md](./upstream/pr-status.md) | Status of all staged upstream contributions | Agents preparing to file PRs |
-| [upstream/pr-drafts/](./upstream/pr-drafts/) | PR draft files, one per staging branch — title, description, filing notes | Contributors filing upstream PRs |
-| [upstream/issue-drafts/](./upstream/issue-drafts/) | Upstream issue drafts, one per staging branch — pre-written, ready to paste | Contributors filing upstream issues before PRs |
+## Daily commands
 
-## Protected Files
-
-The pipeline restores these files after every upstream merge. Do not remove them from `PROTECTED_FILES` unless the divergence is intentional and documented in `changes-from-upstream.md`.
-
-## Branch Overview
-
+```bash
+python3 tooling/workbench.py status                 # what is waiting where
+python3 tooling/workbench.py sync                   # take new upstream commits
+python3 tooling/workbench.py check                  # which patches need work
+git switch -c fix/thing upstream-mirror             # start a patch
+python3 tooling/workbench.py check --ready fix/thing  # before filing it
 ```
-upstream/main → upstream-mirror → integration → develop → main
-                                   ↑
-                             contribution branches
-```
-
-See the root [FORK_WORKBENCH_TEMPLATE.md](../FORK_WORKBENCH_TEMPLATE.md) for the full branch architecture and rules.

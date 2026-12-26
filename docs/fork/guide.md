@@ -1,0 +1,212 @@
+# Guide
+
+How to work in a fork that uses the workbench. Commands are written as `workbench`, short for `python3 tooling/workbench.py`.
+
+## Branches
+
+| Branch | Contains | Who changes it |
+|---|---|---|
+| `upstream-mirror` | Exactly what upstream has | `sync` only |
+| `integration` | Upstream plus the files that belong to the fork | `sync`, and merges of fork-only work |
+| `fix/*`, `feat/*`, ... | One patch each, based on upstream | You |
+| `develop` | `integration` plus the patches | You |
+| `main` | Releases | `release` only |
+| `candidate` | What `build` made | `build` only |
+| `workbench/*` | A merge that is being prepared | The script |
+
+Changes flow in one direction: upstream, `integration`, `develop`, `main`. NEVER merge `main` back into `develop`, except to bring back a hotfix.
+
+## Which kind of work is it?
+
+**A patch** is anything upstream could want. This is the default. It MUST start from `upstream-mirror`, so that it carries nothing of the fork.
+
+**Fork-only work** manages the fork itself: `workbench.toml`, the scheduled workflow, `docs/fork/`, and deliberate differences. If in doubt, it is a patch.
+
+### Make a patch
+
+- [ ] Search upstream's issues, pull requests, discussions and roadmap first. The [filing guide](filing-guide.md) says what to look for.
+- [ ] Start the branch and commit one logical change:
+
+  ```bash
+  git switch -c fix/thing upstream-mirror
+  ```
+
+- [ ] Take it into `develop`. Do not merge the branch, or `develop` gets commits that a later rebase of the patch duplicates:
+
+  ```bash
+  git switch develop
+  git cherry-pick upstream-mirror..fix/thing
+  ```
+
+- [ ] Write both drafts while the reasons are fresh. The file name is the branch name with `/` replaced by `-`:
+
+  ```
+  docs/fork/upstream/issue-drafts/fix-thing.md
+  docs/fork/upstream/pr-drafts/fix-thing.md
+  ```
+
+- [ ] Run the last check, then file the issue and the pull request yourself:
+
+  ```bash
+  workbench check --ready fix/thing
+  ```
+
+Keep the branch. It is the source of the patch until upstream has it.
+
+### Do fork-only work
+
+A sync keeps `integration`'s version of protected files, and the scheduled workflow runs from `integration`. So a change to them MUST be made there:
+
+```bash
+git switch -c fork/thing integration
+# commit
+git switch integration && git merge fork/thing
+git switch develop && git merge integration
+```
+
+Record a deliberate difference in [changes-from-upstream.md](changes-from-upstream.md).
+
+## Take new upstream commits
+
+```bash
+workbench sync            # add --push to publish the result
+git switch develop && git merge integration
+workbench check
+```
+
+`sync` prepares the merge in a worktree under `~/.cache/fork-workbench/` and runs the gates there. It moves `integration` only when all blocking gates pass, and then tags it `LKG-<date>-<time>` in UTC.
+
+If it stops at a conflict or a failed gate, the output names the worktree. Repair and commit there, then:
+
+```bash
+workbench sync --continue    # runs the gates and promotes
+workbench sync --abort       # or drops the attempt
+```
+
+| Option | Use |
+|---|---|
+| `--to REF` | Stop at an upstream tag, branch or commit, for example the last one before a regression |
+| `--skip GATE` | Leave out a gate. The result gets no LKG tag |
+| `--no-compare` | Do not rerun a failing gate on plain upstream |
+| `--allow-deletions` | Accept a merge that deletes more files than the settings allow |
+| `--allow-rewrite` | Accept that upstream rewrote its history |
+
+## Keep patches applicable
+
+`workbench check` fetches upstream and tests every patch branch against it. It exits with status 1 if one needs work. Add `--write` to update the table in [pr-status.md](upstream/pr-status.md), or name branches to test only those.
+
+| Finding | What to do |
+|---|---|
+| `conflicts` | `git rebase upstream/main fix/thing` |
+| `landed` | Delete the branch and its drafts |
+| `N of M commits already upstream` | The same rebase drops them |
+| `contains commits of fork history` | It was started from the wrong branch. Start again from `upstream-mirror` and cherry-pick the commits that belong to the patch |
+| `more than N commits` | Split the patch, or squash it |
+| `changes protected files` | Take that part out; it is fork-only work |
+| `contains forbidden text` | Remove the user name, path or other pattern named, from the commit message as well |
+
+After rebasing a patch, `develop` still has the old version of it. `workbench build` shows such differences.
+
+## Rebuild from the patches
+
+`workbench build` starts from `integration`, merges the patch branches one at a time, runs the gates, and moves `candidate` to the result. It never changes `develop`, but reports how `develop` differs. A difference is work that is in no patch branch, or a patch that is outdated on one side.
+
+A patch that conflicts is left out, and the output names the patches it conflicts with. There are three ways to deal with that:
+
+- Put them in a working order with `order` in the settings.
+- Base one patch on the other, if it needs it anyway.
+- Resolve the conflict once. `workbench build --resolve` stops at the first one. Commit the resolution in the worktree it names, and run `workbench build` again. Git records resolutions and reuses them (`git help rerere`), in this clone only. Recording stays switched on for the whole clone after the first use.
+
+When the build is complete and its difference from `develop` is understood, `develop` can be replaced by it:
+
+```bash
+git switch develop && git reset --keep candidate
+```
+
+From then on, change patches in their branches, and rebuild instead of cherry-picking.
+
+## Release
+
+```bash
+workbench release --push              # tag vYYYY.MM.DD
+workbench release --tag v1.4 --push
+```
+
+The gates run on the merge result, not on `develop`, because a hotfix on `main` can break it. No gate can be skipped.
+
+For a hotfix, branch from `main`, merge it there, and cherry-pick it to `develop`.
+
+## Undo a sync
+
+```bash
+workbench rollback            # to the last LKG tag before the current commit
+workbench rollback --list
+workbench rollback --tag LKG-20260803-203600
+```
+
+The next sync merges the same upstream commits again. Add a gate that catches the problem before that, or use `--to`.
+
+## Settings
+
+`workbench.toml` is read from the checkout the command runs in. A misspelled setting is an error.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `upstream_remote`, `upstream_branch` | `upstream`, `main` | What to follow |
+| `origin_remote` | `origin` | Where `--push` goes |
+| `protected` | none | Files and directories, not patterns, that a sync leaves as `integration` has them |
+| `max_deleted_files`, `max_deleted_percent` | 100, 50 | A merge that deletes more than either needs consent |
+
+`[branches]` renames `mirror`, `integration`, `develop`, `release` or `candidate`.
+
+`[patches]`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `branches` | `fix/*`, `feat/*`, `perf/*`, `refactor/*`, `test/*`, `docs/*`, `chore/*` | Which branches are patches |
+| `ignore` | none | Exceptions, as patterns |
+| `order` | none | Branches that `build` merges first, in this order. The rest follow by name |
+| `max_commits` | 3 | Report a longer branch |
+| `forbidden` | none | Regular expressions that must not match an added line or a commit message |
+| `drafts` | `docs/fork/upstream` | Where the drafts and `pr-status.md` are |
+| `pr_sections` | Summary, Linked Issue, Type of Change, How to Test | Headings that `check --ready` requires. Set them to those of upstream's pull request template |
+
+`[[gate]]`, one section per gate, run in the order written:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `name` | required | Used in the output and by `--skip` |
+| `run` | required | A shell command, run at the top of a clean checkout |
+| `blocking` | `true` | `false` reports a failure without stopping |
+| `timeout` | 3600 | Seconds until the command and everything it started is stopped |
+
+### Write good gates
+
+- Verify the lockfile first, with a command that cannot change it: `npm ci`, `pnpm install --frozen-lockfile`, `uv lock --check`, `cargo check --locked`.
+- Use the linter and the test runner upstream uses. If upstream does not pass its own linter, set `blocking = false` rather than removing the gate.
+- The checkout is new each time, so a gate has to install what it needs. The package managers' own caches keep this fast. `$WORKBENCH_ROOT` is the checkout the command was started from, for example for a virtual environment: `"$WORKBENCH_ROOT/.venv/bin/python" -m pytest`.
+- In `a | b` the shell reports only the result of `b`. Do not pipe a test run into another command.
+- `CI=true` is set unless the environment already has a value.
+
+## Scheduled sync on GitHub
+
+`.github/workflows/sync-upstream.yml` syncs every night, checks the patches, and opens an issue when something fails.
+
+- [ ] Set the repository variable `UPSTREAM_URL` to the address of upstream. Nothing runs without it.
+- [ ] Add the secret `SYNC_TOKEN`: a fine-grained token for this repository only, with write access to Contents and Workflows. The built-in token cannot push a sync in which upstream changed a workflow.
+- [ ] Make `develop` the default branch. GitHub runs schedules from the default branch only.
+- [ ] Enable Actions and Issues. GitHub disables both in a new fork.
+- [ ] Add the steps that install the toolchain to the `gates` job.
+- [ ] Start it once by hand and read the log: `gh workflow run sync-upstream.yml`
+
+The `gates` job runs upstream's code and holds no token that can write. It saves the result with `sync --bundle FILE`. The `publish` job holds the token, runs none of upstream's code, and pushes that file with `workbench publish FILE`. Keep it that way when you change the workflow.
+
+GitHub disables the schedule of a public repository after 60 days without activity in it.
+
+## Update the workbench
+
+```bash
+git switch integration
+cp ../fork-workbench-template/tooling/workbench.py tooling/workbench.py
+git commit -am "Update the workbench" && git switch develop && git merge integration
+```

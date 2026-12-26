@@ -1,0 +1,46 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this repository is
+
+A template for maintaining a fork of another project. The product is one script, `tooling/workbench.py`, together with a scheduled GitHub workflow and the documentation in `docs/fork/`. `workbench.py init`, run inside a clone of a fork, copies those three into it (the `SHIPPED` constant). The rest of this repository, including this file, never reaches a fork.
+
+The branch model in `docs/fork/guide.md` (`upstream-mirror`, `integration`, `develop`, one branch per patch) applies to a fork that uses the template. This repository has only `main` and ordinary topic branches, no `upstream` remote and no `workbench.toml`.
+
+## Commands
+
+```bash
+python3 tooling/test_workbench.py                      # all tests, about 40 seconds
+python3 tooling/test_workbench.py SyncTest             # one class
+python3 tooling/test_workbench.py SyncTest.test_abort  # one test
+uv run --no-project --python 3.11 python tooling/test_workbench.py   # oldest supported Python
+uvx --from actionlint-py actionlint                    # after editing a workflow
+```
+
+There is no build step and no dependency. The script itself cannot run in this checkout, because it needs a fork; use the tests.
+
+## Architecture of `workbench.py`
+
+- `parse_config` turns `workbench.toml` into frozen dataclasses. Defaults live in the dataclasses, and an unknown key is an error.
+- `Git` runs git in one directory, with literal path arguments.
+- `Workbench` holds one method per command. `run_gates` is the only place that runs gate commands.
+- `Staged` is the primitive under `sync`, `build` and `release`: a branch `workbench/<operation>` and a worktree under the user cache directory, where a merge is prepared, checked, and only then promoted with `move_branch`. There is no state file. The branch existing means that an operation is in progress, and `resume` derives what was merged from the history.
+- `merge_commit` puts protected paths back before it counts conflicts, so a conflict in a protected file never reaches the user.
+
+Properties that a change must keep:
+
+- A target branch moves only after every blocking gate passed on exactly the commit it moves to.
+- The user's checkout is not switched, and uncommitted work is never overwritten (`reset --keep`, never `--hard`, outside the tool's own worktrees).
+- An operation that could not find out something fails. It does not report "nothing to do".
+- In `sync-upstream.yml`, the job that runs gates has no write token, and the job with the token runs no upstream code.
+
+## Tests
+
+`ForkCase` in `test_workbench.py` creates an upstream, a fork and an origin as real repositories, and every test runs the script as a subprocess. When adding a check to the script, break it on purpose once and see its test fail.
+
+`DocsTest` fails when a setting or command is missing from the documentation.
+
+## Documentation
+
+`docs/fork/` is written for the people working in a fork and `README.md` for someone choosing a tool. State requirements with MUST and NEVER, give the exact command for each action, use checklists for sequences, and leave out introductions and praise. Each fact belongs in one file: settings and workflow in `guide.md`, error messages in `runbook.md`, upstream etiquette in `filing-guide.md`.
