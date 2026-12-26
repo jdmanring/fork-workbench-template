@@ -142,10 +142,12 @@ For a hotfix, branch from `main`, merge it there, and cherry-pick it to `develop
 ## Undo a sync
 
 ```bash
-workbench rollback            # to the last LKG tag before the current commit
+workbench rollback            # undo the newest sync
 workbench rollback --list
 workbench rollback --tag LKG-20260803-203600
 ```
+
+`integration` returns to the nearest LKG tag from before that sync. Your own commits since then are removed too, and the output has the command that brings them back.
 
 The next sync merges the same upstream commits again. Add a gate that catches the problem before that, or use `--to`.
 

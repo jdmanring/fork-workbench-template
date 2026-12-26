@@ -955,15 +955,19 @@ class Workbench:
             for tag, sha in tags:
                 say(f"{tag}  {self.git.out('log', '-1', '--format=%h %cs %s', sha)}")
             return 0
-        current = self.require(name)
+        current, mirror = self.require(name), self.require(self.config.branches.mirror)
         if args.tag:
             chosen = next(((t, s) for t, s in tags if t == args.tag), None)
             if chosen is None:
                 raise WorkbenchError(f"there is no tag {args.tag!r}; see rollback --list")
         else:
-            # The newest tag usually marks the sync being undone, so skip the current commit.
-            # Take the nearest tag in the history: names and dates can both mislead.
-            earlier = [(t, s) for t, s in tags if s != current and self.git.is_ancestor(s, current)]
+            # Undo the newest sync, also when the fork has committed since: skip tags that hold the
+            # same upstream commits. Then take the nearest in the history, as names and dates can mislead.
+            upstream = self.git.out("merge-base", current, mirror)
+            earlier = [
+                (t, s) for t, s in tags
+                if self.git.is_ancestor(s, current) and not self.git.is_ancestor(upstream, s)
+            ]
             if not earlier:
                 raise WorkbenchError(
                     f"no LKG tag is older than the current {name}. To undo the first sync, find the commit before it "
@@ -975,6 +979,9 @@ class Workbench:
         say(f"{name}: {self.git.out('log', '-1', '--format=%h %s', current)}")
         say(f"  to {tag}: {self.git.out('log', '-1', '--format=%h %s', target)}")
         say(f"  removes {plural(self.git.count(current, f'^{target}'), 'commit')}")
+        own = self.git.lines("log", "--reverse", "--no-merges", "--format=%h %s", current, f"^{target}", f"^{mirror}")
+        if own:
+            say("  among them these of the fork:\n    " + "\n    ".join(own))
         if not args.yes:
             if not sys.stdin.isatty():
                 raise WorkbenchError("add --yes to confirm when there is no terminal")
@@ -982,7 +989,9 @@ class Workbench:
                 say("Nothing was changed.")
                 return 1
         self.move_branch(name, target, current)
-        say(f"{name} is now at {tag}. To undo: git branch -f {name} {self.git.short(current)}")
+        say(f"{name} is now at {tag}. To undo: git switch {name} && git reset --keep {self.git.short(current)}")
+        if own:
+            say(f"To keep the fork's commits: git switch {name} && git cherry-pick {' '.join(line.split()[0] for line in own)}")
         say(f"To publish: git push --force-with-lease {self.config.origin_remote} {name}")
         say("The next sync will merge the same upstream commits again. Add a gate that catches the problem first.")
         return 0

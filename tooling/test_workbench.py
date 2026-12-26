@@ -962,6 +962,27 @@ class RollbackTest(ForkCase):
         self.assertEqual(self.sha("integration"), first)
         self.assertEqual((self.fork / "app.txt").read_text(), "2\n")
 
+    def test_commits_since_the_sync_do_not_hide_it(self) -> None:
+        self.sync_twice()
+        mine = self.commit({"fork/draft.txt": "x\n"}, "my draft")
+        output = self.ok("rollback", "--yes")
+        self.assertEqual((self.fork / "app.txt").read_text(), "2\n")
+        self.assertIn("my draft", output)
+        hints = {line.split(": git ")[0]: "git " + line.split(": git ")[1] for line in output.splitlines() if ": git switch" in line}
+        keep, undo = hints["To keep the fork's commits"], next(v for k, v in hints.items() if k.endswith("To undo"))
+        subprocess.run(keep, shell=True, cwd=self.fork, env=self.env, check=True, capture_output=True)
+        self.assertTrue((self.fork / "fork/draft.txt").exists())
+        self.assertEqual((self.fork / "app.txt").read_text(), "2\n")
+        subprocess.run(undo, shell=True, cwd=self.fork, env=self.env, check=True, capture_output=True)
+        self.assertEqual(self.sha("integration"), mine)
+
+    def test_an_untagged_sync_is_undone_to_the_newest_tag(self) -> None:
+        _, second = self.sync_twice()
+        self.upstream({"app.txt": "4\n"})
+        self.ok("sync", "--skip", "test")
+        self.ok("rollback", "--yes")
+        self.assertEqual(self.sha("integration"), second)
+
     def test_only_integration_moves(self) -> None:
         first, _ = self.sync_twice()
         self.git("switch", "-q", "develop")
