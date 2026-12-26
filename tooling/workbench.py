@@ -1262,7 +1262,8 @@ def detect_gates(root: Path) -> list[tuple[str, str]]:
                 gates.append((f"node-{name}", f"{node[1]} run {name}"))
     project = read("pyproject.toml")
     if project or has("setup.py", "requirements.txt"):
-        runner = "uv run " if has("uv.lock") else "python3 -m "
+        # -P keeps Python from importing a file of upstream's from the directory it runs in.
+        runner = "uv run " if has("uv.lock") else "python3 -P -m "
         if has("uv.lock"):
             gates.append(("python-lock", "uv lock --check"))
         if has("ruff.toml", ".ruff.toml") or "[tool.ruff" in project:

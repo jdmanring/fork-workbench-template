@@ -239,7 +239,7 @@ The next sync merges the same upstream commits again. Add a gate that catches th
 
 - Verify the lockfile first, with a command that cannot change it: `npm ci`, `pnpm install --frozen-lockfile`, `uv lock --check`, `cargo check --locked`.
 - Use the linter and the test runner upstream uses. If upstream does not pass its own linter, set `blocking = false` rather than removing the gate.
-- The checkout is new each time, so a gate has to install what it needs. The package managers' own caches keep this fast. `$WORKBENCH_ROOT` is the checkout the command was started from, for example for a virtual environment: `"$WORKBENCH_ROOT/.venv/bin/python" -m pytest`.
+- The checkout is new each time, so a gate has to install what it needs. The package managers' own caches keep this fast. `$WORKBENCH_ROOT` is the checkout the command was started from, for example for a virtual environment: `"$WORKBENCH_ROOT/.venv/bin/python" -P -m pytest`. The `-P` keeps Python from importing a file that upstream put in the checkout (or one that the gate wrote there), under a name of a module that the command imports. A gate that upstream can add files to MUST write it in every Python command.
 - In `a | b` the shell reports only the result of `b`. Do not pipe a test run into another command.
 - `CI=true` is set unless the environment already has a value.
 
