@@ -960,6 +960,8 @@ class Workbench:
             chosen = next(((t, s) for t, s in tags if t == args.tag), None)
             if chosen is None:
                 raise WorkbenchError(f"there is no tag {args.tag!r}; see rollback --list")
+            if not self.git.is_ancestor(chosen[1], current):
+                raise WorkbenchError(f"{args.tag} is not in the history of {name}, so going there is not a rollback")
         else:
             # Undo the newest sync, also when the fork has committed since: skip tags that hold the
             # same upstream commits. Then take the nearest in the history, as names and dates can mislead.

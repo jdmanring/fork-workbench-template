@@ -1008,6 +1008,14 @@ class RollbackTest(ForkCase):
         self.ok("rollback", "--tag", "LKG-start", "--yes")
         self.assertEqual(self.sha("integration"), base)
 
+    def test_a_tag_on_another_branch_is_refused(self) -> None:
+        before = self.sha("integration")
+        self.git("switch", "-q", "develop")
+        self.commit({"feature.txt": "x\n"}, "feature")
+        self.git("tag", "LKG-develop")
+        self.assertIn("not in the history of integration", self.fails("rollback", "--tag", "LKG-develop", "--yes"))
+        self.assertEqual(self.sha("integration"), before)
+
     def test_needs_confirmation(self) -> None:
         _, second = self.sync_twice()
         self.assertIn("--yes", self.fails("rollback"))
