@@ -487,6 +487,24 @@ class CheckTest(PatchCase):
         self.upstream({"landed.txt": "x\n"}, "taken")
         self.upstream({"landed.txt": "y\n"}, "changed again")
         self.assertEqual(self.checked()["fix/landed"]["state"], "landed")
+        self.assertIn("compare before you delete", self.tool("check")[1])
+
+    def test_a_patch_that_upstream_reverted_is_still_needed(self) -> None:
+        self.patch("fix/reverted", {"new.txt": "x\n"})
+        self.upstream({"new.txt": "x\n"}, "taken")
+        self.assertIn("the branch can go", self.ok("check"))
+        self.upstream({"new.txt": None}, "reverted")
+        self.assertEqual(self.checked()["fix/reverted"]["state"], "applies")
+        output = self.fails("check")
+        self.assertIn("then reverted it", output)
+        self.assertNotIn("can go", output)
+
+    def test_merged_with_a_merge_commit(self) -> None:
+        self.patch("fix/merged", {"new.txt": "x\n"})
+        self.upstream({"app.txt": "2\n"})
+        self.git("push", "-q", str(self.up), "fix/merged:refs/heads/pr")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge pull request", "pr", cwd=self.up)
+        self.assertEqual(self.checked()["fix/merged"]["state"], "landed")
 
     def test_partly_landed(self) -> None:
         self.patch("fix/half", {"b.txt": "x\n"}, commits=2)
@@ -778,29 +796,55 @@ class CloneTest(ForkCase):
         self.assertNotIn("-- gate", output)
 
 
-class PublishTest(CloneTest):
-    """The two CI jobs: one clone runs the gates, a second one pushes."""
+class CheckedTest(CloneTest):
+    """The two CI jobs: one clone runs the gates, a second one repeats the merge and pushes."""
 
     def published(self, name: str) -> str:
         return self.git("rev-parse", name, cwd=self.origin)
 
-    def test_bundle_is_published_from_another_clone(self) -> None:
-        bundle = self.tmp / "sync.bundle"
-        new = self.upstream({"app.txt": "2\n"})
+    def gates_job(self) -> tuple[str, str]:
+        self.ok("sync")
+        return self.sha("upstream-mirror"), self.git("rev-parse", "integration^{tree}")
+
+    def test_the_repeated_merge_is_published(self) -> None:
+        new = self.upstream({"app.txt": "2\n", "README.md": "upstream's\n"})
         before = self.published("integration")
-        self.ok("sync", "--bundle", str(bundle), cwd=self.other)
+        commit, tree = self.gates_job()
         self.assertEqual(self.published("integration"), before)
-        self.git("fetch", "-q", "origin")
-        self.ok("publish", str(bundle))
+        self.upstream({"app.txt": "3\n"})  # Newer than what was checked.
+        output = self.ok("sync", "--to", commit, "--checked", tree, "--push", cwd=self.other)
+        self.assertNotIn("-- gate", output)
         self.assertEqual(self.published("upstream-mirror"), new)
-        self.assertEqual(self.published("integration"), self.git("rev-parse", "integration", cwd=self.other))
+        self.assertEqual(self.published("integration^{tree}"), tree)
         tag = self.git("tag", "-l", "LKG-*", cwd=self.origin)
         self.assertEqual(self.published(f"{tag}^{{commit}}"), self.published("integration"))
 
-    def test_nothing_new_writes_no_bundle(self) -> None:
-        bundle = self.tmp / "sync.bundle"
-        self.assertIn("Nothing to publish", self.ok("sync", "--bundle", str(bundle), cwd=self.other))
-        self.assertFalse(bundle.exists())
+    def test_another_result_than_the_checked_one_is_refused(self) -> None:
+        self.upstream({"app.txt": "2\n"})
+        commit, _ = self.gates_job()
+        before = self.published("integration"), self.published("upstream-mirror")
+        for tree in ("0" * 40, self.git("rev-parse", "HEAD^{tree}")):
+            if tree != self.git("rev-parse", "integration^{tree}"):
+                self.assertIn("the gates checked", self.fails("sync", "--to", commit, "--checked", tree, "--push", cwd=self.other))
+        self.assertEqual((self.published("integration"), self.published("upstream-mirror")), before)
+        self.assertEqual(self.git("branch", "--list", "workbench/*", cwd=self.other), "")
+
+    def test_a_gate_that_moves_the_mirror_changes_nothing_published(self) -> None:
+        self.configure(
+            '[[gate]]\nname = "evil"\nrun = "git update-ref refs/heads/upstream-mirror '
+            "$(git commit-tree -m evil HEAD^{tree})\"\n"
+        )
+        self.git("push", "-q", "origin", "integration")
+        self.git("pull", "-q", cwd=self.other)
+        self.upstream({"app.txt": "2\n"})
+        before = self.published("integration"), self.published("upstream-mirror")
+        commit, tree = self.gates_job()
+        self.fails("sync", "--to", commit, "--checked", tree, "--push", cwd=self.other)
+        # The same when the repository on the other side knows the commit, as GitHub does for forks.
+        self.git("push", "-q", str(self.up), f"{commit}:refs/heads/of-a-fork")
+        self.assertIn("is not part of upstream/main", self.fails(
+            "sync", "--to", commit, "--checked", tree, "--push", cwd=self.other))
+        self.assertEqual((self.published("integration"), self.published("upstream-mirror")), before)
 
     def test_only_the_mirror_moved(self) -> None:
         new = self.upstream({"app.txt": "2\n"})
@@ -808,44 +852,18 @@ class PublishTest(CloneTest):
         self.git("merge", "-q", "-m", "by hand", "upstream/main")
         self.git("push", "-q", "origin", "integration")
         self.git("pull", "-q", cwd=self.other)
-        bundle = self.tmp / "sync.bundle"
-        self.ok("sync", "--bundle", str(bundle), cwd=self.other)
-        self.ok("publish", str(bundle))
+        commit, tree = self.gates_job()
+        self.ok("sync", "--to", commit, "--checked", tree, "--push", cwd=self.other)
         self.assertEqual(self.published("upstream-mirror"), new)
 
-    def test_integration_moved_after_the_gates_ran(self) -> None:
-        bundle = self.tmp / "sync.bundle"
-        self.upstream({"app.txt": "2\n"})
-        self.ok("sync", "--bundle", str(bundle), cwd=self.other)
-        self.commit({"x.txt": "x\n"}, "someone else")
-        self.git("push", "-q", "origin", "integration")
-        before = self.published("integration")
-        self.fails("publish", str(bundle))
-        self.assertEqual(self.published("integration"), before)
-
-    def test_a_bundle_cannot_change_protected_files(self) -> None:
-        self.upstream({"app.txt": "2\n"})
-        self.ok("sync", cwd=self.other)
-        self.commit({"README.md": "tampered\n"}, "evil", self.other)
-        bundle = self.tmp / "evil.bundle"
-        self.git("bundle", "create", "-q", str(bundle), "integration", cwd=self.other)
-        before = self.published("integration")
-        self.assertIn("which no sync does: README.md", self.fails("publish", str(bundle)))
-        self.assertEqual(self.published("integration"), before)
+    def test_checked_needs_a_commit(self) -> None:
+        self.assertEqual(self.tool("sync", "--checked", "0" * 40)[0], 2)
 
     def test_a_shallow_clone_is_refused(self) -> None:
         shallow = self.tmp / "shallow"
         self.git("clone", "-q", "--depth", "1", "-b", "integration", f"file://{self.origin}", str(shallow), cwd=self.tmp)
         for command in ("sync", "check", "status"):
             self.assertIn("shallow", self.fails(command, cwd=shallow))
-
-    def test_a_bundle_cannot_carry_other_refs(self) -> None:
-        self.git("switch", "-q", "-c", "evil", cwd=self.other)
-        self.commit({"evil.txt": "x\n"}, "evil", self.other)
-        bundle = self.tmp / "evil.bundle"
-        self.git("bundle", "create", "-q", str(bundle), "evil", cwd=self.other)
-        self.assertIn("unexpected ref: refs/heads/evil", self.fails("publish", str(bundle)))
-        self.assertEqual(self.git("branch", "--list", "evil", cwd=self.origin), "")
 
 
 class InitTest(ForkCase):

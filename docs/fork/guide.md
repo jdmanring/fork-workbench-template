@@ -87,6 +87,7 @@ workbench sync --abort       # or drops the attempt
 |---|---|
 | `--to REF` | Stop at an upstream tag, branch or commit, for example the last one before a regression |
 | `--skip GATE` | Leave out a gate. The result gets no LKG tag |
+| `--checked TREE` | With `--to`: do not run the gates, but require that the merge gives this Git tree. For the scheduled workflow |
 | `--no-compare` | Do not rerun a failing gate on plain upstream |
 | `--allow-deletions` | Accept a merge that deletes more files than the settings allow |
 | `--allow-rewrite` | Accept that upstream rewrote its history |
@@ -98,7 +99,8 @@ workbench sync --abort       # or drops the attempt
 | Finding | What to do |
 |---|---|
 | `conflicts` | `git rebase upstream/main fix/thing` |
-| `landed` | Delete the branch and its drafts |
+| `landed` | Read the note. If it says that the branch can go, delete it and its drafts |
+| `took it and then reverted it` | Read upstream's reason for the revert before you file it again |
 | `N of M commits already upstream` | The same rebase drops them |
 | `contains commits of fork history` | It was started from the wrong branch. Start again from `upstream-mirror` and cherry-pick the commits that belong to the patch |
 | `more than N commits` | Split the patch, or squash it |
@@ -199,7 +201,9 @@ The next sync merges the same upstream commits again. Add a gate that catches th
 - [ ] Add the steps that install the toolchain to the `gates` job.
 - [ ] Start it once by hand and read the log: `gh workflow run sync-upstream.yml`
 
-The `gates` job runs upstream's code and holds no token that can write. It saves the result with `sync --bundle FILE`. The `publish` job holds the token, runs none of upstream's code, and pushes that file with `workbench publish FILE`. Keep it that way when you change the workflow.
+The `gates` job runs upstream's code and holds no token that can write. It passes on two names: the upstream commit, and the Git tree that passed the gates. The `publish` job holds the token and runs none of upstream's code. It fetches upstream, repeats the merge, and pushes only if it gets the same tree (`sync --to COMMIT --checked TREE`). Keep it that way when you change the workflow.
+
+Hostile upstream code can still make its own gates pass, as it can on any machine. It cannot push anything but the merge of a real upstream commit.
 
 Upstream's own workflows reach `integration` and can read secrets of the repository when they run there. That is why the token belongs in the environment. Read changes under `.github/workflows/` before you merge `integration` into `develop`, or add that directory to `protected`.
 

@@ -6,7 +6,6 @@ Commands:
     status      how far each branch is behind the one before it
     gates       run the configured gates on a clean checkout of a commit
     sync        merge new upstream commits into integration, if the gates pass
-    publish     push the result of 'sync --bundle' from a job that ran no upstream code
     check       test every patch branch against the newest upstream
     build       rebuild a candidate branch from integration plus the patch branches
     release     merge develop into the release branch, if the gates pass, and tag it
@@ -277,6 +276,7 @@ class Patch:
     drafts: str = "none"
     conflicts: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    landed_note: str = ""
 
     @property
     def needs_work(self) -> bool:
@@ -288,7 +288,7 @@ class Patch:
             more = f" and {len(self.conflicts) - 3} more" if len(self.conflicts) > 3 else ""
             notes.insert(0, "conflicts in " + ", ".join(self.conflicts[:3]) + more)
         if self.state == "landed":
-            notes.insert(0, "upstream has it; the branch can go")
+            notes.insert(0, self.landed_note)
         return "; ".join(notes)
 
 
@@ -521,6 +521,9 @@ class Workbench:
 
         staged.require_unused()
         target = self.resolve_upstream(args.to)
+        if args.checked and not self.git.is_ancestor(target, c.upstream_ref):
+            # GitHub hands out commits of every fork under the address of the original project.
+            raise WorkbenchError(f"{args.to} is not part of {c.upstream_remote}/{c.upstream_branch}")
         mirror = self.local(c.branches.mirror)
         # With --to, the mirror may already be past the target. It stays where it is then.
         if mirror is None or not self.git.is_ancestor(target, mirror):
@@ -533,8 +536,6 @@ class Workbench:
             self.move_branch(c.branches.mirror, target, mirror)
         if self.git.is_ancestor(target, integration):
             say(f"{c.branches.integration} already contains upstream {self.git.short(target)}.")
-            if args.bundle:
-                self.write_bundle(args.bundle, None)
             return self.push_mirror() if args.push else 0
 
         count = self.git.count(target, f"^{integration}")
@@ -560,7 +561,19 @@ class Workbench:
         c = self.config
         if not args.allow_deletions:
             self.guard_deletions(staged, integration)
-        report = self.run_gates(staged.tree, args.skip)
+        if args.checked:
+            # The gates ran on another machine, on a merge that anyone can repeat. This is the
+            # repetition. Nothing that upstream's code could have changed there is used here.
+            tree = staged.tree.out("rev-parse", "HEAD^{tree}")
+            if tree != args.checked:
+                staged.remove()
+                raise WorkbenchError(
+                    f"this merge gives {tree}, but the gates checked {args.checked}. Either {c.branches.integration} "
+                    f"or {CONFIG_NAME} differs between the two, or the result was tampered with. Nothing was promoted."
+                )
+            report = GateReport(passed=["checked elsewhere"])
+        else:
+            report = self.run_gates(staged.tree, args.skip)
         if report.failed:
             if not args.no_compare:
                 self.explain_failure(report.failed, target, args.skip)
@@ -572,8 +585,6 @@ class Workbench:
             say(f"Tagged {tag}")
         else:
             warn("no LKG tag was made, because a gate was skipped")
-        if args.bundle:
-            self.write_bundle(args.bundle, tag)
         if args.push:
             self.push(c.branches.integration, tag)
             return self.push_mirror()
@@ -628,51 +639,6 @@ class Workbench:
         warn(f"{mirror} was NOT pushed, so the copy on {self.config.origin_remote} is stale:\n{result.stderr.strip()}")
         return 1
 
-    def write_bundle(self, path: Path, tag: str | None) -> None:
-        """Save what a push would send. The gates run upstream's code, so in CI they should
-        run in a job that holds no push token; another job then publishes this file."""
-        names = (self.config.branches.integration, self.config.branches.mirror)
-        origin = f"refs/remotes/{self.config.origin_remote}"
-        changed = [n for n in names if self.git.branch(n) != self.git.commit(f"{origin}/{n}")]
-        if not changed:
-            say("Nothing to publish.")
-            return
-        # Leave out what origin has, but never a tip: git drops a ref whose commit is left out.
-        tips = [self.require(n) for n in changed]
-        published = [sha for n in names if (sha := self.git.commit(f"{origin}/{n}"))]
-        known = [f"^{sha}" for sha in published if not any(self.git.is_ancestor(tip, sha) for tip in tips)]
-        refs = [f"refs/heads/{n}" for n in changed] + ([f"refs/tags/{tag}"] if tag else [])
-        self.git.run("bundle", "create", "--quiet", str(path.absolute()), *refs, *known)
-        say(f"Wrote {path}")
-
-    def publish(self, path: Path) -> int:
-        b, origin = self.config.branches, self.config.origin_remote
-        bundle = str(path.absolute())
-        self.git.run("bundle", "verify", "--quiet", bundle)
-        rows = [line.split(" ", 1) for line in self.git.lines("bundle", "unbundle", bundle)]
-        refs = {ref: sha for sha, ref in rows}
-        integration, mirror = refs.pop(f"refs/heads/{b.integration}", None), refs.pop(f"refs/heads/{b.mirror}", None)
-        for ref, sha in refs.items():
-            if not ref.startswith("refs/tags/LKG-") or self.git.commit(sha) != integration:
-                raise WorkbenchError(f"{path} holds an unexpected ref: {ref}")
-        published = self.git.commit(f"refs/remotes/{origin}/{b.integration}")
-        if integration and published and self.config.protected:
-            # A sync never changes these. If they differ, code run by a gate tampered with the result.
-            changed = self.git.paths("diff", "--name-only", "-z", published, integration, "--", *self.config.protected)
-            if changed:
-                raise WorkbenchError(f"{path} changes protected files, which no sync does: {', '.join(changed)}")
-        if integration:
-            # No force: origin refuses if integration moved after the gates ran.
-            tags = [f"{sha}:{ref}" for ref, sha in refs.items()]
-            self.git.run("push", "--atomic", origin, f"{integration}:refs/heads/{b.integration}", *tags)
-            say(f"Pushed {b.integration} at {self.git.short(integration)}")
-        if mirror:
-            ref = f"refs/heads/{b.mirror}"
-            expected = self.git.commit(f"refs/remotes/{origin}/{b.mirror}") or ""
-            self.git.run("push", f"--force-with-lease={ref}:{expected}", origin, f"{mirror}:{ref}")
-            say(f"Pushed {b.mirror} at {self.git.short(mirror)}")
-        return 0
-
     # ── Patches ──
 
     def patch_branches(self) -> dict[str, str]:
@@ -713,19 +679,30 @@ class Workbench:
             patch.problems.append("shares no history with upstream")
             return patch
         if git.is_ancestor(commit, upstream):
-            patch.state = "empty"
-            patch.problems.append("has no commits of its own")
+            if commit in git.lines("rev-list", "--first-parent", upstream):
+                patch.state = "empty"
+                patch.problems.append("has no commits of its own")
+            else:
+                patch.state, patch.landed_note = "landed", "upstream merged it; unless it was reverted, the branch can go"
             return patch
 
         tree, patch.conflicts = git.merge_tree(upstream, commit)
         # A squashed or rebased pull request leaves other hashes behind, so compare content.
         present = [line.startswith("-") for line in git.lines("cherry", upstream, commit)]
-        if (not patch.conflicts and tree == git.out("rev-parse", f"{upstream}^{{tree}}")) or (present and all(present)):
+        taken = bool(present) and all(present)
+        if not patch.conflicts and tree == git.out("rev-parse", f"{upstream}^{{tree}}"):
+            patch.state, patch.landed_note = "landed", "upstream has it; the branch can go"
+            return patch
+        if patch.conflicts and taken:
             patch.state, patch.conflicts = "landed", []
+            patch.landed_note = "upstream took it and then changed the same lines; compare before you delete the branch"
             return patch
         if patch.conflicts:
             patch.state = "conflicts"
-        if any(present):
+        if taken:
+            # Merging it again would change upstream, so upstream no longer has all of it.
+            patch.problems.append("upstream took it and then reverted it, at least in part")
+        elif any(present):
             patch.problems.append(f"{sum(present)} of {plural(len(present), 'commit')} already upstream")
         patch.in_develop = self.in_develop(commit)
 
@@ -1341,14 +1318,12 @@ def stop_group(process: subprocess.Popen[bytes]) -> None:
 # ── Command line ────────────────────────────────────────────────────────────
 
 
-def add_staged_options(parser: argparse.ArgumentParser) -> argparse._MutuallyExclusiveGroup:
+def add_staged_options(parser: argparse.ArgumentParser) -> None:
     """The options shared by the commands that prepare a merge and then promote it."""
     state = parser.add_mutually_exclusive_group()
     state.add_argument("--continue", dest="resume", action="store_true", help="check and promote a repaired merge")
     state.add_argument("--abort", action="store_true", help="drop a waiting merge")
-    delivery = parser.add_mutually_exclusive_group()
-    delivery.add_argument("--push", action="store_true", help="push the result to the origin remote")
-    return delivery
+    parser.add_argument("--push", action="store_true", help="push the result to the origin remote")
 
 
 def make_parser() -> argparse.ArgumentParser:
@@ -1367,17 +1342,15 @@ def make_parser() -> argparse.ArgumentParser:
     gates.add_argument("--skip", action="append", default=[], metavar="GATE", help="leave out a gate (repeatable)")
 
     sync = commands.add_parser("sync", help="merge new upstream commits into integration, if the gates pass")
-    add_staged_options(sync).add_argument(
-        "--bundle", type=Path, metavar="FILE", help="write the result to a file for 'publish' instead of pushing"
+    add_staged_options(sync)
+    sync.add_argument(
+        "--checked", metavar="TREE", help="with --to: do not run the gates, but require that the merge gives this tree"
     )
     sync.add_argument("--skip", action="append", default=[], metavar="GATE", help="leave out a gate (repeatable)")
     sync.add_argument("--to", metavar="REF", help="stop at this upstream tag, branch or commit")
     sync.add_argument("--allow-deletions", action="store_true", help="accept a merge that deletes many files")
     sync.add_argument("--allow-rewrite", action="store_true", help="accept rewritten upstream history")
     sync.add_argument("--no-compare", action="store_true", help="do not rerun a failing gate on plain upstream")
-
-    publish = commands.add_parser("publish", help="push a file written by 'sync --bundle'")
-    publish.add_argument("bundle", type=Path)
 
     check = commands.add_parser("check", help="test every patch branch against the newest upstream")
     check.add_argument("branch", nargs="*", help="only these branches")
@@ -1415,8 +1388,6 @@ def dispatch(args: argparse.Namespace) -> int:
             return bench.gates(args.revision, args.skip)
         case "sync":
             return bench.sync(args)
-        case "publish":
-            return bench.publish(args.bundle)
         case "check":
             return bench.check(args)
         case "build":
@@ -1436,6 +1407,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             stream.reconfigure(errors="backslashreplace")  # A file name need not be valid text.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # Run the cleanup, and stop a running gate.
     args = make_parser().parse_args(argv)
+    if getattr(args, "checked", None) and not args.to:
+        make_parser().error("--checked needs --to")
     try:
         return dispatch(args)
     except WorkbenchError as error:

@@ -38,7 +38,7 @@ git push --force-with-lease origin upstream-mirror
 
 - [ ] Open the run linked from the issue and find the job that failed.
 - [ ] `gates`: run `python3 tooling/workbench.py sync` in a clone, and go on with the first table. Publish with `sync --continue --push`.
-- [ ] `publish`: the token has expired or lacks a permission, or `integration` moved during the run. In the last case the next run succeeds. If it says `changes protected files, which no sync does`, treat the upstream commits as hostile until you know why.
+- [ ] `publish`: the token has expired or lacks a permission, or `integration` moved during the run. In the last case the next run succeeds. If it says `this merge gives X, but the gates checked Y`, compare `workbench.toml` on `develop` and `integration` first: the jobs read one each. If they are the same, treat the new upstream commits as hostile until you know why.
 - [ ] `patches`: upstream could not be fetched. Patches that need work do not fail this job.
 
 The issue closes itself after the next run that succeeds.
