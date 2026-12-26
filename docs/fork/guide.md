@@ -139,6 +139,28 @@ The gates run on the merge result, not on `develop`, because a hotfix on `main` 
 
 For a hotfix, branch from `main`, merge it there, and cherry-pick it to `develop`.
 
+## Publish the fork under a new name
+
+`main` can be a product of its own: upstream, converted to your name, with the patches you chose. Patches stay in upstream's form, so they can still be sent there.
+
+- [ ] Read upstream's license and trademark rules. Keep its copyright and license notices; a new name does not remove them.
+- [ ] Rename on `integration`, as fork-only work: directories with `git mv` in one commit, then names in the text, package metadata, icons and links.
+- [ ] Add files that you replaced completely, such as `README.md`, to `protected`.
+- [ ] Add a gate that finds the old name. List the files where it has to stay:
+
+  ```toml
+  [[gate]]
+  name = "old-name"
+  run = "! git grep -nIi 'oldname' -- ':!LICENSE' ':!NOTICE' ':!docs/fork' ':!workbench.toml'"
+  ```
+
+- [ ] Record the rename in [changes-from-upstream.md](changes-from-upstream.md).
+- [ ] Choose what goes in: `patches.branches`, `ignore` and `order` select the branches that `build` combines.
+
+A sync then moves upstream's changes, and files that it adds, into the renamed directories. New lines can still bring the old name. The gate stops there and shows them. Change them in the worktree, commit, and run `workbench sync --continue`.
+
+Rename as little as you can. A conflict follows whenever upstream changes a line that you renamed.
+
 ## Undo a sync
 
 ```bash

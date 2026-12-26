@@ -45,6 +45,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 VERSION = "0.1.0"
+# A fork under a new name renames directories. Files that upstream adds to the old one follow.
+FOLLOW_RENAMES = ("-c", "merge.directoryRenames=true")
 CONFIG_NAME = "workbench.toml"
 
 # Git exports these inside hooks. Any of them would point the commands below at
@@ -240,7 +242,9 @@ class Git:
 
     def merge_tree(self, ours: str, theirs: str) -> tuple[str, list[str]]:
         """Merge two commits without a checkout: the resulting tree and the conflicting paths."""
-        result = self.run("merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", ours, theirs, check=False)
+        result = self.run(
+            *FOLLOW_RENAMES, "merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", ours, theirs, check=False
+        )
         if result.returncode not in (0, 1):
             raise WorkbenchError(f"cannot merge {theirs} into {ours}:\n{result.stderr.strip()}")
         tree, *conflicts = [part for part in result.stdout.split("\0") if part]
@@ -1145,7 +1149,7 @@ def merge_commit(tree: Git, base: str, source: str, message: str, protected: Seq
     Protected paths are put back before conflicts are counted: the fork's version wins
     there in any case, so a conflict in one of them is not a question for the user."""
     result = tree.run(
-        "-c", "rerere.enabled=true", "-c", "rerere.autoupdate=true",
+        "-c", "rerere.enabled=true", "-c", "rerere.autoupdate=true", *FOLLOW_RENAMES,
         "merge", "--no-ff", "--no-commit", "-m", message, source, check=False, quiet_hooks=True,
     )
     if tree.run("rev-parse", "--verify", "--quiet", "MERGE_HEAD", check=False).returncode != 0:
@@ -1153,6 +1157,8 @@ def merge_commit(tree: Git, base: str, source: str, message: str, protected: Seq
     for line in (result.stdout + result.stderr).splitlines():
         if "previous resolution" in line:
             say(f"{line} Check that it still fits.")
+        elif line.startswith("Path updated:"):
+            say(line)
     for path in protected:
         tree.run("rm", "-r", "-f", "--quiet", "--ignore-unmatch", "--", path)
         if tree.paths("ls-tree", "-r", "--name-only", "-z", base, "--", path):

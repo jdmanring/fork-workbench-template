@@ -718,6 +718,38 @@ class BuildTest(PatchCase):
         self.assertEqual(self.show("candidate:a.txt"), "x")
 
 
+class RenamedForkTest(PatchCase):
+    """A fork that is published under a name of its own."""
+
+    def test_upstream_and_patches_follow_the_new_name(self) -> None:
+        body = "".join(f"def f{i}():\n    return {i}\n\n" for i in range(20))
+        old = {"oldname/core.py": 'NAME = "oldname"\n\n' + body, "oldname/cli.py": "import oldname.core\n\n" + body}
+        self.upstream(old)
+        self.ok("sync")
+        self.git("mv", "oldname", "newname")
+        self.commit({name.replace("old", "new"): text.replace("oldname", "newname") for name, text in old.items()}, "Rename")
+        guide = (TOOL.parents[1] / "docs/fork/guide.md").read_text(encoding="utf-8")
+        gate = next(block for block in guide.split("```") if 'name = "old-name"' in block)
+        self.configure(textwrap.dedent(gate.removeprefix("toml")))
+        self.patch("fix/f3", {"oldname/core.py": old["oldname/core.py"].replace("return 3\n", "return 33\n")})
+
+        self.upstream({
+            "oldname/core.py": old["oldname/core.py"].replace("return 15\n", "return 1515\n"),
+            "oldname/extra.py": "import oldname.core\n",
+        })
+        output = self.fails("sync", "--no-compare")
+        self.assertIn("newname/extra.py:1:import oldname.core", output)
+        self.assertIn("Path updated: oldname/extra.py", output)
+        self.commit({"newname/extra.py": "import newname.core\n"}, "Rename", self.staged())
+        self.ok("sync", "--continue")
+        self.assertIn("return 1515", self.show("integration:newname/core.py"))
+        self.assertEqual(self.git("ls-tree", "integration", "--", "oldname"), "")
+
+        self.assertEqual(self.checked()["fix/f3"]["state"], "applies")
+        self.ok("build")
+        self.assertIn("return 33\n", self.show("candidate:newname/core.py") + "\n")
+
+
 class ReleaseTest(ForkCase):
     def test_release(self) -> None:
         self.git("switch", "-q", "develop")

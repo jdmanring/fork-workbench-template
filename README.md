@@ -1,6 +1,10 @@
 # Fork Workbench
 
-Keep a fork current with its upstream, keep every patch in it ready to send upstream, and release a tested combination of both.
+Turn an upstream project into a fork that you can maintain and publish, without losing the way back.
+
+- **Take in upstream.** New commits are merged, checked by your own gates, and accepted only if they pass.
+- **Curate the changes.** Each change is a branch of its own, tested against the newest upstream and ready to be sent there.
+- **Publish the result.** `main` is upstream plus the changes you chose, tested as a whole and tagged. It can carry upstream's name or [a new one](docs/fork/guide.md#publish-the-fork-under-a-new-name).
 
 One Python script does the work. It needs Python 3.11 and Git 2.38, installs nothing, and never switches the branch you have checked out.
 
@@ -74,6 +78,7 @@ A **gate** is a shell command from `workbench.toml`, such as a build or a test r
 - Conflict resolutions are recorded in the clone where they were made. CI does not have them.
 - A clean merge in `check` means that the text applies. Only `check --ready` runs the gates on it.
 - Gates run upstream's code. On your own machine it has your permissions, as with any build of upstream.
+- The workbench does not rename a project for you. It keeps a rename intact while upstream changes, and a gate shows where the old name comes back.
 - Windows is untested.
 
 ## Documentation
