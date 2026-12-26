@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 James Manring. The license text is in docs/fork/LICENSE.
 """End-to-end tests: every case runs workbench.py on real, throwaway repositories.
 
     python3 tooling/test_workbench.py                     all tests
@@ -933,6 +935,15 @@ class DocsTest(unittest.TestCase):
                 # The rest explain themselves in --help.
                 if option not in ("-h", "--help", "--yes", "--remote", "--branch", "--json"):
                     self.assertTrue(option in documented, f"{name} {option}")
+
+    def test_the_license_reaches_every_fork(self) -> None:
+        text = (self.ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertIn("The above copyright notice and this permission notice shall be included", text)
+        self.assertIn("docs/fork", workbench.SHIPPED)
+        self.assertEqual((self.ROOT / "docs/fork/LICENSE").read_text(encoding="utf-8"), text)
+        for name in workbench.SHIPPED:
+            if (self.ROOT / name).is_file():
+                self.assertIn("SPDX-License-Identifier: MIT", (self.ROOT / name).read_text(encoding="utf-8")[:200])
 
     def test_links_lead_somewhere(self) -> None:
         for page in [*self.ROOT.glob("*.md"), *self.ROOT.glob("docs/**/*.md")]:

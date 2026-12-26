@@ -11,6 +11,8 @@ This directory belongs to the fork. Upstream does not have it, and a sync never 
 | [upstream/pr-status.md](upstream/pr-status.md) | State of every patch branch, partly generated |
 | [upstream/issue-drafts/](upstream/issue-drafts/), [upstream/pr-drafts/](upstream/pr-drafts/) | Text to file upstream, one file per patch branch |
 
+The [license](LICENSE) in this directory covers the workbench: `tooling/workbench.py`, `.github/workflows/sync-upstream.yml` and the documentation here. It does not change the license of the project, or of your patches.
+
 ## Daily commands
 
 ```bash

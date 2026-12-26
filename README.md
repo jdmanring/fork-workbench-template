@@ -82,3 +82,7 @@ A **gate** is a shell command from `workbench.toml`, such as a build or a test r
 - [docs/fork/filing-guide.md](docs/fork/filing-guide.md): writing issues and pull requests that upstream accepts
 - [docs/fork/runbook.md](docs/fork/runbook.md): what to do about each error message
 - [CONTRIBUTING.md](CONTRIBUTING.md): working on this template
+
+## License
+
+[MIT](LICENSE). `init` copies the license text along with the files. It covers the workbench only, not the project that it manages.

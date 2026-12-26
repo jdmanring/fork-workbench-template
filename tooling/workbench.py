@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 James Manring. The license text is in docs/fork/LICENSE.
 """Maintain a fork whose changes are meant to go upstream.
 
 Commands:

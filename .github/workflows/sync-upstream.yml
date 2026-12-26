@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 James Manring. The license text is in docs/fork/LICENSE.
+
 name: Sync upstream
 
 # Setup, all in the settings of the fork on GitHub (docs/fork/guide.md explains each):
