@@ -6,6 +6,7 @@ Commands:
     status      how far each branch is behind the one before it
     gates       run the configured gates on a clean checkout of a commit
     sync        merge new upstream commits into integration, if the gates pass
+    publish     push the result of 'sync --bundle' from a job that ran no upstream code
     check       test every patch branch against the newest upstream
     build       rebuild a candidate branch from integration plus the patch branches
     release     merge develop into the release branch, if the gates pass, and tag it
@@ -524,6 +525,8 @@ class Workbench:
             say(f"{c.branches.integration} already contains upstream {self.git.short(target)}.")
             if args.push:
                 self.push_mirror()
+            if args.bundle:
+                self.write_bundle(args.bundle, None)
             return 0
 
         count = self.git.count(target, f"^{integration}")
@@ -564,6 +567,8 @@ class Workbench:
         if args.push:
             self.push(c.branches.integration, tag)
             self.push_mirror()
+        if args.bundle:
+            self.write_bundle(args.bundle, tag)
         return 0
 
     def guard_deletions(self, staged: Staged, before: str) -> None:
@@ -616,6 +621,45 @@ class Workbench:
             say(f"Pushed {mirror}")
         else:
             warn(f"{mirror} was NOT pushed, so the copy on {self.config.origin_remote} is stale:\n{result.stderr.strip()}")
+
+    def write_bundle(self, path: Path, tag: str | None) -> None:
+        """Save what a push would send. The gates run upstream's code, so in CI they should
+        run in a job that holds no push token; another job then publishes this file."""
+        names = (self.config.branches.integration, self.config.branches.mirror)
+        origin = f"refs/remotes/{self.config.origin_remote}"
+        changed = [n for n in names if self.git.branch(n) != self.git.commit(f"{origin}/{n}")]
+        if not changed:
+            say("Nothing to publish.")
+            return
+        # Leave out what origin has, but never a tip: git drops a ref whose commit is left out.
+        tips = [self.require(n) for n in changed]
+        published = [sha for n in names if (sha := self.git.commit(f"{origin}/{n}"))]
+        known = [f"^{sha}" for sha in published if not any(self.git.is_ancestor(tip, sha) for tip in tips)]
+        refs = [f"refs/heads/{n}" for n in changed] + ([f"refs/tags/{tag}"] if tag else [])
+        self.git.run("bundle", "create", "--quiet", str(path.absolute()), *refs, *known)
+        say(f"Wrote {path}")
+
+    def publish(self, path: Path) -> int:
+        b, origin = self.config.branches, self.config.origin_remote
+        bundle = str(path.absolute())
+        self.git.run("bundle", "verify", "--quiet", bundle)
+        rows = [line.split(" ", 1) for line in self.git.lines("bundle", "unbundle", bundle)]
+        refs = {ref: sha for sha, ref in rows}
+        integration, mirror = refs.pop(f"refs/heads/{b.integration}", None), refs.pop(f"refs/heads/{b.mirror}", None)
+        for ref, sha in refs.items():
+            if not ref.startswith("refs/tags/LKG-") or self.git.commit(sha) != integration:
+                raise WorkbenchError(f"{path} holds an unexpected ref: {ref}")
+        if integration:
+            # No force: origin refuses if integration moved after the gates ran.
+            tags = [f"{sha}:{ref}" for ref, sha in refs.items()]
+            self.git.run("push", "--atomic", origin, f"{integration}:refs/heads/{b.integration}", *tags)
+            say(f"Pushed {b.integration} at {self.git.short(integration)}")
+        if mirror:
+            ref = f"refs/heads/{b.mirror}"
+            expected = self.git.commit(f"refs/remotes/{origin}/{b.mirror}") or ""
+            self.git.run("push", f"--force-with-lease={ref}:{expected}", origin, f"{mirror}:{ref}")
+            say(f"Pushed {b.mirror} at {self.git.short(mirror)}")
+        return 0
 
     # ── Patches ──
 
@@ -1269,12 +1313,14 @@ def stop_group(process: subprocess.Popen[bytes]) -> None:
 # ── Command line ────────────────────────────────────────────────────────────
 
 
-def add_staged_options(parser: argparse.ArgumentParser) -> None:
+def add_staged_options(parser: argparse.ArgumentParser) -> argparse._MutuallyExclusiveGroup:
     """The options shared by the commands that prepare a merge and then promote it."""
     state = parser.add_mutually_exclusive_group()
     state.add_argument("--continue", dest="resume", action="store_true", help="check and promote a repaired merge")
     state.add_argument("--abort", action="store_true", help="drop a waiting merge")
-    parser.add_argument("--push", action="store_true", help="push the result to the origin remote")
+    delivery = parser.add_mutually_exclusive_group()
+    delivery.add_argument("--push", action="store_true", help="push the result to the origin remote")
+    return delivery
 
 
 def make_parser() -> argparse.ArgumentParser:
@@ -1293,12 +1339,17 @@ def make_parser() -> argparse.ArgumentParser:
     gates.add_argument("--skip", action="append", default=[], metavar="GATE", help="leave out a gate (repeatable)")
 
     sync = commands.add_parser("sync", help="merge new upstream commits into integration, if the gates pass")
-    add_staged_options(sync)
+    add_staged_options(sync).add_argument(
+        "--bundle", type=Path, metavar="FILE", help="write the result to a file for 'publish' instead of pushing"
+    )
     sync.add_argument("--skip", action="append", default=[], metavar="GATE", help="leave out a gate (repeatable)")
     sync.add_argument("--to", metavar="REF", help="stop at this upstream tag, branch or commit")
     sync.add_argument("--allow-deletions", action="store_true", help="accept a merge that deletes many files")
     sync.add_argument("--allow-rewrite", action="store_true", help="accept rewritten upstream history")
     sync.add_argument("--no-compare", action="store_true", help="do not rerun a failing gate on plain upstream")
+
+    publish = commands.add_parser("publish", help="push a file written by 'sync --bundle'")
+    publish.add_argument("bundle", type=Path)
 
     check = commands.add_parser("check", help="test every patch branch against the newest upstream")
     check.add_argument("branch", nargs="*", help="only these branches")
@@ -1336,6 +1387,8 @@ def dispatch(args: argparse.Namespace) -> int:
             return bench.gates(args.revision, args.skip)
         case "sync":
             return bench.sync(args)
+        case "publish":
+            return bench.publish(args.bundle)
         case "check":
             return bench.check(args)
         case "build":

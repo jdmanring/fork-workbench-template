@@ -707,6 +707,60 @@ class CloneTest(ForkCase):
         self.assertNotIn("-- gate", output)
 
 
+class PublishTest(CloneTest):
+    """The two CI jobs: one clone runs the gates, a second one pushes."""
+
+    def published(self, name: str) -> str:
+        return self.git("rev-parse", name, cwd=self.origin)
+
+    def test_bundle_is_published_from_another_clone(self) -> None:
+        bundle = self.tmp / "sync.bundle"
+        new = self.upstream({"app.txt": "2\n"})
+        before = self.published("integration")
+        self.ok("sync", "--bundle", str(bundle), cwd=self.other)
+        self.assertEqual(self.published("integration"), before)
+        self.git("fetch", "-q", "origin")
+        self.ok("publish", str(bundle))
+        self.assertEqual(self.published("upstream-mirror"), new)
+        self.assertEqual(self.published("integration"), self.git("rev-parse", "integration", cwd=self.other))
+        tag = self.git("tag", "-l", "LKG-*", cwd=self.origin)
+        self.assertEqual(self.published(f"{tag}^{{commit}}"), self.published("integration"))
+
+    def test_nothing_new_writes_no_bundle(self) -> None:
+        bundle = self.tmp / "sync.bundle"
+        self.assertIn("Nothing to publish", self.ok("sync", "--bundle", str(bundle), cwd=self.other))
+        self.assertFalse(bundle.exists())
+
+    def test_only_the_mirror_moved(self) -> None:
+        new = self.upstream({"app.txt": "2\n"})
+        self.git("fetch", "-q", "upstream")
+        self.git("merge", "-q", "-m", "by hand", "upstream/main")
+        self.git("push", "-q", "origin", "integration")
+        self.git("pull", "-q", cwd=self.other)
+        bundle = self.tmp / "sync.bundle"
+        self.ok("sync", "--bundle", str(bundle), cwd=self.other)
+        self.ok("publish", str(bundle))
+        self.assertEqual(self.published("upstream-mirror"), new)
+
+    def test_integration_moved_after_the_gates_ran(self) -> None:
+        bundle = self.tmp / "sync.bundle"
+        self.upstream({"app.txt": "2\n"})
+        self.ok("sync", "--bundle", str(bundle), cwd=self.other)
+        self.commit({"x.txt": "x\n"}, "someone else")
+        self.git("push", "-q", "origin", "integration")
+        before = self.published("integration")
+        self.fails("publish", str(bundle))
+        self.assertEqual(self.published("integration"), before)
+
+    def test_a_bundle_cannot_carry_other_refs(self) -> None:
+        self.git("switch", "-q", "-c", "evil", cwd=self.other)
+        self.commit({"evil.txt": "x\n"}, "evil", self.other)
+        bundle = self.tmp / "evil.bundle"
+        self.git("bundle", "create", "-q", str(bundle), "evil", cwd=self.other)
+        self.assertIn("unexpected ref: refs/heads/evil", self.fails("publish", str(bundle)))
+        self.assertEqual(self.git("branch", "--list", "evil", cwd=self.origin), "")
+
+
 class InitTest(ForkCase):
     def setUp(self) -> None:
         super().setUp()
@@ -750,6 +804,7 @@ class InitTest(ForkCase):
         self.assertIn("would overwrite", self.fails("init", "--upstream", str(self.up), cwd=self.new))
         self.assertEqual(self.git("branch", "--format=%(refname:short)", cwd=self.new), "main")
 
+    @unittest.skipUnless((TOOL.parents[1] / ".git").exists(), "the template is not a Git checkout")
     def test_refuses_to_run_in_the_template(self) -> None:
         self.assertIn("template itself", self.fails("init", cwd=TOOL.parent))
 
