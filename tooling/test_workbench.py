@@ -816,6 +816,7 @@ class CheckedTest(CloneTest):
         self.assertNotIn("-- gate", output)
         self.assertEqual(self.published("upstream-mirror"), new)
         self.assertEqual(self.published("integration^{tree}"), tree)
+        self.assertEqual(self.published("integration:README.md"), self.published(f"{before}:README.md"))
         tag = self.git("tag", "-l", "LKG-*", cwd=self.origin)
         self.assertEqual(self.published(f"{tag}^{{commit}}"), self.published("integration"))
 
