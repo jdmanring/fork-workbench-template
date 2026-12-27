@@ -304,6 +304,18 @@ class SyncTest(ForkCase):
         self.assertNotIn("marker", self.git("ls-tree", "--name-only", "integration"))
         self.assertNotIn("marker", self.git("ls-tree", "--name-only", "upstream-mirror"))
 
+    def test_what_a_failed_gate_leaves_behind_does_not_block_the_repair(self) -> None:
+        self.configure(CONFIG.replace("test ! -e broken-test", "test ! -e broken-test || { echo x | tee -a keep.txt > gate.log; exit 1; }"))
+        self.upstream({"broken-test": "x\n"})
+        output = self.fails("sync", "--no-compare")
+        self.assertIn("exit status 1", output)
+        self.assertNotIn("another commit", output)
+        self.git("rm", "-q", "broken-test", cwd=self.staged())
+        self.git("commit", "-q", "-m", "repair", cwd=self.staged())
+        self.ok("sync", "--continue")
+        self.assertEqual(self.show("integration:keep.txt"), "keep")
+        self.assert_no_leftovers()
+
     def test_continue_runs_the_gates_again(self) -> None:
         self.upstream({"broken-test": "x\n"})
         self.fails("sync")

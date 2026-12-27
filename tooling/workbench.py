@@ -518,10 +518,10 @@ class Workbench:
             say(f"-- gate {gate.name}: {gate.run}")
             began = time.monotonic()
             problem = run_command(gate, tree.root, self.git.root)
-            if problem is None and (changed := tree.tracked_changes()):
+            if changed := tree.tracked_changes():
                 # A gate such as `npm install` that rewrites the lockfile would otherwise
                 # pass on a tree that differs from the commit being promoted.
-                problem = "changed tracked files: " + ", ".join(c[3:] for c in changed[:5])
+                problem = problem or "changed tracked files: " + ", ".join(c[3:] for c in changed[:5])
                 tree.run("reset", "--hard", "--quiet", quiet_hooks=True)
             if tree.out("rev-parse", "HEAD") != checked or tree.tracked_changes():
                 # What the gates checked and what would be promoted must be the same commit.
@@ -554,7 +554,12 @@ class Workbench:
             raise WorkbenchError(f"{staged.path} is not on {staged.branch}; check that branch out there")
         tree.run("reset", "--hard", "--quiet", quiet_hooks=True)
         tree.run("clean", "-fdx", "--quiet", quiet_hooks=True)
-        self.run_gates_in(tree, report, skip, stop_after)
+        try:
+            self.run_gates_in(tree, report, skip, stop_after)
+        finally:
+            # What is new here was made by a gate, and --continue would take it for a repair that was
+            # not committed. Ignored files, such as a build directory, are no obstacle and stay.
+            tree.run("clean", "-fdq", check=False, quiet_hooks=True)
         return report
 
     def gates(self, revision: str, skip: Sequence[str]) -> int:
