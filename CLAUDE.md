@@ -41,7 +41,7 @@ Properties that a change must keep:
 
 `ForkCase` in `test_workbench.py` creates an upstream, a fork and an origin as real repositories, and every test runs the script as a subprocess. When adding a check to the script, break it on purpose once and see its test fail.
 
-`DocsTest` fails when a setting or command is missing from the documentation, or a link leads nowhere.
+`DocsTest` fails when a setting or command is missing from the documentation, a message of the script is missing from the runbook, a command would open an editor, or a link leads nowhere. Some recipes of the guide are run as they are written: `RemoveTest`, `HotfixTest`, `StrayTest`.
 
 `WalkthroughTest` runs every command of `docs/fork/walkthrough.md` in order and compares the output that the page shows.
 
@@ -51,4 +51,4 @@ Properties that a change must keep:
 
 `docs/fork/` is written for the people working in a fork and `README.md` for someone choosing a tool. State requirements with MUST and NEVER, give the exact command for each action, use checklists for sequences, and leave out introductions and praise. Commands in a block MUST be complete, so that a reader or an agent can run them as they are.
 
-Each fact belongs in one file: the first time through in `walkthrough.md`, tasks and settings in `guide.md`, error messages in `runbook.md`, upstream etiquette in `filing-guide.md`. `docs/fork/README.md` is the page that an agent in a fork reads first: the rules, and where everything is.
+Each fact belongs in one file: the first time through in `walkthrough.md`, tasks and settings in `guide.md`, error messages in `runbook.md`, upstream etiquette in `filing-guide.md`. `docs/fork/README.md` is the page that an agent in a fork reads first: the command to run before the first edit, and the rules.
