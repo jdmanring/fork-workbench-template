@@ -984,18 +984,18 @@ class Workbench:
             "--format=%(refname:short) %(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)",
             "refs/tags/LKG-*",
         )
-        # A fetch of upstream brings its tags too. Only the fork's own tags say what it checked.
-        theirs = {f"refs/tags/{name}" for name in self.git.lines("tag", "--list", f"{self.config.upstream_remote}/*")}
-        return [(name, sha) for name, sha in (row.split(" ") for row in rows) if f"refs/tags/{name}" not in theirs]
+        return [(name, sha) for name, sha in (row.split(" ") for row in rows)]
 
     def rollback(self, args: argparse.Namespace) -> int:
         name = self.config.branches.integration
-        tags = self.known_good()
+        current, mirror = self.require(name), self.require(self.config.branches.mirror)
+        # `git fetch upstream` brings upstream's tags along, and upstream can name one LKG-*.
+        # What a sync tags is never a commit of upstream.
+        tags = [(t, s) for t, s in self.known_good() if not self.git.is_ancestor(s, mirror)]
         if args.list:
             for tag, sha in tags:
                 say(f"{tag}  {self.git.out('log', '-1', '--format=%h %cs %s', sha)}")
             return 0
-        current, mirror = self.require(name), self.require(self.config.branches.mirror)
         if args.tag:
             chosen = next(((t, s) for t, s in tags if t == args.tag), None)
             if chosen is None:

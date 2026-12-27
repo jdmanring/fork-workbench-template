@@ -1279,6 +1279,20 @@ class RollbackTest(ForkCase):
         self.assertIn(self.sha("integration"), {first, base})
         self.assertEqual(self.sha("integration"), first)
 
+    def test_a_tag_of_upstream_is_not_taken_for_a_good_state(self) -> None:
+        self.sync_twice()
+        for number in range(8):  # Nearer to the newest sync than the fork's own tag.
+            self.upstream({"app.txt": f"more {number}\n"})
+        self.git("tag", "-a", "LKG-20990101-000000", "-m", "planted", cwd=self.up)
+        self.upstream({"app.txt": "last\n"})
+        second = self.sha("integration")
+        self.ok("sync")
+        self.git("fetch", "-q", "upstream")
+        self.assertIn("LKG-20990101-000000", self.tags())
+        self.assertNotIn("LKG-20990101", self.ok("rollback", "--list"))
+        self.ok("rollback", "--yes")
+        self.assertEqual(self.sha("integration"), second)
+
     def test_named_tag(self) -> None:
         self.git("tag", "LKG-start")
         base = self.sha("integration")
