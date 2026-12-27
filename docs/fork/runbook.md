@@ -42,13 +42,13 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 | `changed tracked files` | The gate edits files, usually a lockfile. Use a command that only verifies. |
 | `made or checked out another commit` | The gate ran `git commit` or `git checkout`. Remove that from the command. |
 | `no result within N s` | The gate hung, or needs a higher `timeout`. |
-| `develop has taken commits of upstream without sync` | Somebody ran `git merge` or `git pull` with an upstream branch. Do the numbered steps. Then look at `git diff integration develop -- <each protected file>`, and restore what upstream changed there: `git checkout integration -- <file>`, and commit |
+| `develop has taken commits of upstream without sync` | Somebody ran `git merge` or `git pull` with an upstream branch. Do the numbered steps. Then compare each file that is `protected` in `workbench.toml`: `git diff integration develop -- <file>`. If there is a difference, or the merge stopped with `CONFLICT` in that file, take the fork's version: `git checkout integration -- <file>`, then `git commit -m "Restore the fork's files"` |
 | `this merge deletes N of M files` | Look at the waiting folder. Continue with `--continue --allow-deletions`, or drop it with `--abort`. |
 | `rewrote its history` | Compare with `git log --oneline --left-right upstream-mirror...upstream/main`. If the commits marked `<` are yours, someone committed to the mirror: move them to a patch branch. Otherwise ask upstream why, then use `--allow-rewrite`. |
 | `has commits that 'build' did not make` | Someone worked on `candidate`. Rename that branch, move the commits to patch branches, and build again. |
 | `this merge changes protected files` | If the repair did not need that, restore them before you publish: on `integration`, `git checkout integration@{1} -- <file>`, then commit. |
 | `has uncommitted work` | Commit in the folder named. A hook of upstream that cannot run there can be skipped with `git commit --no-verify`; the gates still run. |
-| `is no longer on ...`, or `is not on ...; check that branch out there` | Somebody switched branches in the waiting folder. Go there and run `git switch workbench/sync`, or `workbench/release`. If commits were made on the other branch, `git merge` it |
+| `is no longer on ...`, or `is not on ...; check that branch out there` | Somebody switched branches in the waiting folder. Go there and run `git switch workbench/sync`, or `workbench/release`. If commits were made on the other branch, `git merge --no-edit <that branch>` |
 | `does not hold a merge` | The merge in the waiting folder was undone. Use `--abort` and start again |
 | `got another commit while the gates ran` | The new commit was not tested. Use `--continue`, which tests it |
 | `has moved since` | The branch got new commits during the repair. Use `--abort` and start again. Git reuses the conflict resolutions it recorded. |
@@ -116,9 +116,9 @@ What `check` writes in the column Notes is explained in [Keep patches applicable
 | Message | Do this |
 |---|---|
 | `Could not resolve host`, `Could not read from remote repository`, `Authentication failed` | The network, the address or the login. `git fetch upstream` and `git fetch origin` show which |
-| `CONFLICT`, `could not apply` | Both sides changed the same lines. `git status` lists the files. In each one, keep what is right from both sides and delete the lines that start with `<<<<<<<`, `=======` and `>>>>>>>`. Then `git add` the files, and finish with `git commit --no-edit` after a merge, `git cherry-pick --continue`, `git rebase --continue` or `git revert --continue`. To give up, use `--abort` in place of `--continue`, or `git merge --abort` |
+| `CONFLICT`, `could not apply` | Both sides changed the same lines. `git status` lists the files. In each one, keep what is right from both sides and delete the lines that start with `<<<<<<<`, `=======` and `>>>>>>>`. Then `git add` the files, and finish what was running, which `git status` names: `git commit --no-edit` for a merge, otherwise `GIT_EDITOR=true git cherry-pick --continue`, or the same with `rebase` or `revert`. `GIT_EDITOR=true` keeps Git from opening a text editor. To give up: `git merge --abort`, and the same for the others |
 | `The previous cherry-pick is now empty` | The branch has this change already. `git cherry-pick --skip` |
-| `[rejected]`, `non-fast-forward`, `fetch first` | On a patch branch that you rebased, this is expected: `git push --force-with-lease origin fix/thing`. On any other branch, somebody published before you: `git fetch origin`, `git merge origin/<branch>`, and push again. NEVER force it there |
+| `[rejected]`, `non-fast-forward`, `fetch first` | On a patch branch that you rebased, this is expected: `git push --force-with-lease origin fix/thing`. On any other branch, somebody published before you: `git fetch origin`, `git merge --no-edit origin/<branch>`, and push again. NEVER force it there |
 | `git merge ... failed`, `cannot merge`, `cannot compare` | If it says `unrelated histories`, the branch does not come from this project. Otherwise, a commit is missing: `git fetch --all` |
 | `Please tell me who you are` | `git config --global user.name "<name>"` and `git config --global user.email "<address>"` |
 
@@ -151,7 +151,7 @@ python3 tooling/workbench.py rollback
 git push --force-with-lease origin integration
 ```
 
-If it is already merged into `develop`, revert the merge there: `git revert -m 1 <merge commit>`. Revert that revert before merging `integration` again, or Git will treat the reverted commits as already merged.
+If it is already merged into `develop`, revert the merge there: `git revert --no-edit -m 1 <merge commit>`. Before you merge `integration` again, revert that revert with `git revert --no-edit <its commit>`, or Git will treat the reverted commits as already merged.
 
 Add a gate that detects the problem before the next sync.
 

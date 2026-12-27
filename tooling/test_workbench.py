@@ -1143,6 +1143,27 @@ class RemoveTest(PatchCase):
         self.assertEqual(self.git("ls-tree", "--name-only", "main", "--", "thing.txt", "step0.txt", "keep-me.txt"), "keep-me.txt")
 
 
+class HotfixTest(PatchCase):
+    def test_a_hotfix_becomes_a_patch_as_the_guide_says(self) -> None:
+        self.git("branch", "-f", "main", "upstream-mirror")
+        self.git("switch", "-q", "develop")
+        self.ok("release", "--tag", "v1.4")
+        self.git("push", "-q", "origin", "main")
+        self.commit({"waiting.txt": "x\n"}, "not released yet")
+        guide = (TOOL.parents[1] / "docs/fork/guide.md").read_text(encoding="utf-8")
+        blocks = guide[guide.index("**A hotfix**"):].split("```bash\n")[1:3]
+        recipe = "".join(block.split("```")[0] for block in blocks)
+        recipe = recipe.replace("python3 tooling/workbench.py", f"'{sys.executable}' '{TOOL}'")
+        recipe = recipe.replace("# edit, 'git add' new files, then", "echo x > hot.txt; git add hot.txt")
+        done = subprocess.run(["bash", "-e", "-c", recipe], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        files = ("ls-tree", "--name-only")
+        self.assertEqual(self.git(*files, "v1.4.1", "--", "hot.txt", "waiting.txt"), "hot.txt")
+        self.assertEqual(self.checked()["fix/thing"]["in_develop"], "yes")
+        self.ok("release", "--tag", "v1.5")
+        self.assertEqual(self.git(*files, "main", "--", "hot.txt", "waiting.txt").split(), ["hot.txt", "waiting.txt"])
+
+
 class ReleaseTest(ForkCase):
     def test_the_first_release_says_how_to_make_the_branch(self) -> None:
         self.git("switch", "-q", "integration")
@@ -1626,6 +1647,16 @@ class DocsTest(unittest.TestCase):
                 runs = [" ".join(part[i:i + 3]) for part in parts for i in range(max(1, len(part) - 2)) if len(part) > 1]
                 with self.subTest(line=node.lineno, message=runs[:1]):
                     self.assertTrue(not runs or any(f" {run} " in runbook for run in runs))
+
+    def test_no_command_opens_an_editor(self) -> None:
+        """An agent without a terminal would wait for the editor forever."""
+        for page in (self.ROOT / "README.md", *(self.ROOT / "docs/fork").glob("*.md")):
+            text = page.read_text(encoding="utf-8")
+            lines = [line.strip() for block in re.findall(r"```bash\n(.*?)```", text, re.DOTALL) for line in block.splitlines()]
+            opens = [line for line in lines if re.match(r"git (merge|revert) ", line) and "--no-edit" not in line]
+            opens += [line for line in lines if re.match(r"git commit ", line) and not re.search(r" -\w*m |--no-edit", line)]
+            opens += re.findall(r"(?<!GIT_EDITOR=true )git (?:cherry-pick|rebase|revert) --continue", text)
+            self.assertEqual(opens, [], page.name)
 
     def test_the_example_settings_are_valid(self) -> None:
         guide = (self.ROOT / "docs/fork/guide.md").read_text(encoding="utf-8")

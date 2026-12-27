@@ -90,7 +90,7 @@ Save the settings, mark this state as the first good one, and publish the branch
 git commit -am "Set the gates"
 git tag LKG-start
 git switch develop
-git merge integration
+git merge --no-edit integration
 git push origin upstream-mirror integration develop LKG-start
 ```
 
@@ -160,7 +160,7 @@ Then check it and take it into `develop`:
 
 ```bash
 git switch integration
-git merge fork/identity
+git merge --no-edit fork/identity
 python3 tooling/workbench.py gates
 git switch develop
 git merge --no-edit integration
@@ -270,7 +270,7 @@ A failed gate is repaired in the same way. To drop the update instead, run `pyth
 
 **`check` says that a patch `conflicts`.** The patch was written for an older version. Bring it up to date with `git rebase upstream/main fix/empty-name`, then `git switch develop`.
 
-**`git merge integration` stops in `develop`.** It is the same patch, meeting the same change. Settle it there as in any merge.
+**`git merge --no-edit integration` stops in `develop`.** It is the same patch, meeting the same change. The runbook has the commands, under [Git refused](runbook.md#git-refused).
 
 **The update turns out to be bad later.** `python3 tooling/workbench.py rollback` returns `integration` to the state before it.
 

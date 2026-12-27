@@ -24,7 +24,7 @@ python3 tooling/workbench.py gates
 git commit -am "Set the gates"
 git tag LKG-start
 git switch develop
-git merge integration
+git merge --no-edit integration
 ```
 
 `init` creates the branches `upstream-mirror`, `integration` and `develop`, and commits the script, its settings, a workflow and the documentation in `docs/fork/`. Your existing branches stay as they are, so [bring in the changes](docs/fork/guide.md#bring-in-changes-you-already-have) that you already have on `main`. It stops if upstream has a file by one of those names. In a fork that has these branches, it puts its files on `fork/workbench` for you to review.

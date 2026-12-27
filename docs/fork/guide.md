@@ -90,7 +90,7 @@ git switch -c fork/thing integration
 # edit, 'git add' new files, then
 git commit -am "Describe the change"
 git switch integration
-git merge fork/thing
+git merge --no-edit fork/thing
 git switch develop
 git merge --no-edit integration
 ```
@@ -114,7 +114,7 @@ git merge --no-edit integration
 git log --oneline --no-merges upstream-mirror..main
 ```
 
-Sort each one by the table above. For a patch, start a branch and copy its commits there. If they do not apply, resolve the conflict, `git add` the files, and run `git cherry-pick --continue`:
+Sort each one by the table above. For a patch, start a branch and copy its commits there. If they do not apply, [resolve the conflict](runbook.md#git-refused):
 
 ```bash
 git switch -c fix/thing upstream-mirror
@@ -267,14 +267,19 @@ git switch -c hotfix/thing main
 git commit -am "Describe the change"
 python3 tooling/workbench.py gates hotfix/thing
 git switch main
-git merge hotfix/thing
+git merge --no-edit hotfix/thing
 git tag v1.4.1
 git push --atomic origin main v1.4.1
-git switch develop
-git cherry-pick hotfix/thing
 ```
 
-Make it a patch as well, or the next rebuild of `develop` loses it.
+Then make it a patch, which also brings it into `develop`. A commit that is in no patch branch is lost in the next rebuild:
+
+```bash
+git switch -c fix/thing upstream-mirror
+git cherry-pick v1.4..hotfix/thing    # v1.4 is the release that the hotfix started from
+git switch develop
+git cherry-pick upstream-mirror..fix/thing
+```
 
 ## Give the fork its own identity
 
