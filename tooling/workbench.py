@@ -59,6 +59,7 @@ VERSION = "0.1.0"
 # A fork under a new name renames directories. Files that upstream adds to the old one follow.
 FOLLOW_RENAMES = ("-c", "merge.directoryRenames=true")
 CONFIG_NAME = "workbench.toml"
+CONFLICT = re.compile(r"^<{7} [^\n]*\n(.*?)(?:^\|{7}[^\n]*\n.*?)?^={7}\n(.*?)^>{7} [^\n]*\n", re.MULTILINE | re.DOTALL)
 RUN = "python3 tooling/workbench.py"  # Messages name complete commands, which can be run as they are.
 
 # Git exports these inside hooks. Any of them would point the commands below at
@@ -630,11 +631,19 @@ class Workbench:
             self.require_current(c.branches.integration)
         if args.resume:
             target = staged.resume(integration)
+            # Either the repair needed it, or a crash came before the fork's version was put back.
             changed = self.changes_to_protected(integration, staged.branch)
+            dropped = self.dropped_in_repair(integration, target, staged.branch)
+            code = self.finish_sync(staged, integration, target, args)
+            # After the output of the gates, where it is read.
             if changed:
-                # Either the repair needed it, or a crash came before the fork's version was put back.
                 warn(f"this merge changes protected files of the fork: {', '.join(changed)}")
-            return self.finish_sync(staged, integration, target, args)
+            if dropped:
+                gone = [line for path in dropped for line in dropped[path]]
+                shown = "".join(f"\n  {line}" for line in gone[:10]) + ("\n  ..." if len(gone) > 10 else "")
+                warn(f"the conflict was settled with upstream's text alone, and the fork lost its own text in "
+                     f"{', '.join(dropped)}:{shown}\nIf the fork still wants it, put it back: docs/fork/guide.md, 'Do fork-only work'")
+            return code
 
         staged.require_unused()
         target = self.resolve_upstream(args.to)
@@ -682,6 +691,28 @@ class Workbench:
         if not self.config.protected:
             return []  # Without a path, 'git diff' would name every file.
         return self.git.paths("diff", "--name-only", "-z", old, new, "--", *self.config.protected)
+
+    def dropped_in_repair(self, integration: str, target: str, repaired: str) -> dict[str, list[str]]:
+        """Files with a conflict that was settled with upstream's text alone, and the fork's lines that are gone."""
+        def lines(revision: str, path: str) -> list[str]:  # Empty for a file that is not there.
+            return self.git.run("cat-file", "blob", f"{revision}:{path}", check=False).stdout.splitlines()
+
+        tree, conflicts = self.git.merge_tree(integration, target)
+        dropped: dict[str, list[str]] = {}
+        for path in dict.fromkeys(conflicts):
+            ours, theirs, now = (lines(revision, path) for revision in (integration, target, repaired))
+            if now == theirs:
+                gone = [line for line in ours if line.strip() and line not in theirs]
+            else:
+                gone = []
+                for old, new in re.findall(CONFLICT, "\n".join(lines(tree, path)) + "\n"):
+                    own = [line for line in old.splitlines() if line.strip() and line not in new.splitlines()]
+                    taken = new and f"\n{new}" in "\n" + "\n".join(now) + "\n"
+                    if taken and not any(line in now for line in own):
+                        gone += own
+            if gone:
+                dropped[path] = gone
+        return dropped
 
     def finish_sync(self, staged: "Staged", integration: str, target: str, args: argparse.Namespace) -> int:
         c = self.config
@@ -1383,6 +1414,9 @@ class Staged:
             f"{plural(len(conflicts), 'file')} in conflict:\n"
             + "".join(f"  {path}\n" for path in conflicts)
             + f"{self.target} was not touched. The merge waits in a folder of its own. To finish it:\n"
+            + ("Above ======= is the text of the fork, below it that of upstream. Keep what the fork changed on purpose, "
+               "such as its name, and take in what is new upstream. The patches are not in this merge, and do not "
+               "belong in it: they are in develop.\n" if self.operation == "sync" else "")
             + self.steps("resolve the conflict in each file named above", "git commit --all --no-edit")
         )
 

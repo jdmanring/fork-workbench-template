@@ -29,7 +29,7 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 
 | Message | Do this |
 |---|---|
-| `N files in conflict` | Do the numbered steps. In each file, keep what is right from both sides and delete the lines that start with `<<<<<<<`, `=======` and `>>>>>>>` |
+| `N files in conflict` | Do the numbered steps. In a sync, the text between `<<<<<<<` and `=======` is the fork's, and the text between `=======` and `>>>>>>>` is upstream's. Keep what the fork changed on purpose, such as its name, and take in what is new upstream. The patches are not in this merge, and do not belong in it: they are in `develop`. Delete the three marker lines |
 | `gate ... failed` | Do the numbered steps. The `RESULT` line above them says whose failure it is, see the next four rows |
 | `RESULT: ... also fails on unmodified upstream` | First rule out this machine: a missing package or tool fails on both sides too. Compare the two outputs, as a failure of the fork can hide among the others. If upstream is the cause, report it there. To go on meanwhile, commit a small fix in the waiting folder and use `--continue`, or `--abort` and use `sync --to <last good commit>`. |
 | `RESULT: ... in the fork's own changes` | An upstream change broke the fork's code. Fix it in the waiting folder and use `--continue`. |
@@ -64,6 +64,7 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 | Message | Do this |
 |---|---|
 | `is in integration too` | Somebody merged `develop` or a patch into `integration`. [Take a patch out of integration](guide.md#take-a-patch-out-of-integration) |
+| `the fork lost its own text in` | A conflict was settled with upstream's text alone. The message shows the lines that the fork had there. Put back what is still wanted, as [fork-only work](guide.md#do-fork-only-work), before you release |
 | `in no patch branch and not on integration` | Somebody made a change on `develop` itself. Nothing is lost yet. [Move work out of develop](guide.md#move-work-out-of-develop) |
 | `no LKG tag was made` | A gate was skipped, so `rollback` cannot return to this state. Run `gates integration`. If it passes, tag the state: `git tag LKG-<name> integration` |
 | `was NOT pushed` | `integration` is published and `upstream-mirror` is not. [A push failed](#a-push-failed) |

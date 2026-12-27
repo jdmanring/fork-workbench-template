@@ -12,6 +12,7 @@ import ast
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -399,6 +400,38 @@ class SyncTest(ForkCase):
                 done = subprocess.run(["bash", "-e", "-c", script], cwd=self.tmp, env=self.env, capture_output=True, text=True, check=False)
                 self.assertEqual(done.returncode, 0, f"{script}\n{done.stdout}{done.stderr}")
                 self.assert_no_leftovers()
+
+    def test_a_repair_that_drops_the_changes_of_the_fork_is_reported(self) -> None:
+        rest = "".join(f"line {n}\n" for n in range(9))
+        repairs = {
+            "upstream's file as it is": ("upstream {}\n" + rest, True),
+            "upstream's text, and another change": ("upstream {}\n" + rest + "bug fix\n", True),
+            "the fork's text": ("fork {}\n" + rest, False),
+            "both": ("fork {0}\nupstream {0}\n" + rest, False),
+            "something new": ("fork {0} on upstream {0}\n" + rest, False),
+        }
+        for number, (name, (repair, dropped)) in enumerate(repairs.items()):
+            with self.subTest(name):
+                self.git("config", "merge.conflictStyle", ("merge", "diff3")[number % 2])
+                self.git("switch", "-q", "integration")
+                self.commit({"app.txt": f"fork {number}\n" + rest}, "the fork's own text")
+                self.upstream({"app.txt": f"upstream {number}\n" + rest})
+                output = self.fails("sync")
+                self.assertIn("Above ======= is the text of the fork, below it that of upstream", output)
+                folder = Path(shlex.split(re.search(r"1\. (cd .+)", output)[1])[1])
+                (folder / "app.txt").write_text(repair.format(number))
+                subprocess.run(["git", "commit", "-q", "--all", "--no-edit"], cwd=folder, env=self.env, check=True)
+                check = self.assertRegex if dropped else self.assertNotRegex
+                check(self.ok("sync", "--continue"), f"passed(.|\n)*warning: .*lost its own text in app.txt:\n  fork {number}\nIf ")
+
+    def test_a_repair_that_accepts_a_deletion_is_reported(self) -> None:
+        self.git("switch", "-q", "integration")
+        self.commit({"app.txt": "fork\n"}, "the fork's own text")
+        self.upstream({"app.txt": None})
+        folder = Path(shlex.split(re.search(r"1\. (cd .+)", self.fails("sync"))[1])[1])
+        for command in (["git", "rm", "-q", "app.txt"], ["git", "commit", "-q", "--no-edit"]):
+            subprocess.run(command, cwd=folder, env=self.env, check=True, capture_output=True)
+        self.assertRegex(self.ok("sync", "--continue"), "warning: .*lost its own text in app.txt")
 
     def test_an_abandoned_merge_cannot_be_continued(self) -> None:
         self.commit({"app.txt": "fork\n"}, "fork change")
