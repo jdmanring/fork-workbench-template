@@ -566,13 +566,19 @@ class Workbench:
         tip = self.fetch_upstream()
         if wanted is None:
             return tip
-        fetched = self.git.run("fetch", "--quiet", "--no-tags", self.config.upstream_remote, wanted, check=False)
-        if fetched.returncode != 0:
+        remote = self.config.upstream_remote
+        fetched = self.git.run("fetch", "--quiet", "--no-tags", remote, wanted, check=False)
+        if fetched.returncode == 0:
+            return self.git.out("rev-parse", "--verify", "--end-of-options", "FETCH_HEAD^{commit}")
+        # A hash, or an expression such as main~1 that is relative to upstream's branch.
+        # The fork has a main of its own, so only a commit that upstream's refs contain is accepted.
+        commit = self.git.commit(f"{remote}/{wanted}") or self.git.commit(wanted)
+        if commit is None or not self.git.lines("for-each-ref", "--contains", commit, f"refs/remotes/{remote}/"):
             raise WorkbenchError(
                 f"upstream has no branch, tag or commit {wanted!r}. Only upstream's own can be named: "
                 f"a local branch would put the fork's commits on {self.config.branches.mirror}."
             )
-        return self.git.out("rev-parse", "--verify", "--end-of-options", "FETCH_HEAD^{commit}")
+        return commit
 
     def sync(self, args: argparse.Namespace) -> int:
         c = self.config

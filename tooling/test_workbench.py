@@ -352,6 +352,18 @@ class SyncTest(ForkCase):
         self.assertEqual(self.show("integration:app.txt"), "2")
         self.assertIn("no branch, tag or commit", self.fails("sync", "--to", "v9"))
 
+    def test_a_name_of_the_fork_is_not_taken_for_one_of_upstream(self) -> None:
+        wanted = self.upstream({"app.txt": "2\n"})
+        self.upstream({"app.txt": "3\n"})
+        self.git("switch", "-q", "-C", "main", "develop")
+        self.commit({"mine.txt": "x\n"}, "release of the fork")
+        self.git("tag", "v1")
+        self.commit({"mine.txt": "y\n"}, "next release of the fork")
+        self.git("switch", "-q", "integration")
+        self.assertIn("no branch, tag or commit", self.fails("sync", "--to", "v1"))
+        self.ok("sync", "--to", "main~1")
+        self.assertEqual(self.sha("upstream-mirror"), wanted)
+
     def test_rewritten_upstream_needs_consent(self) -> None:
         self.git("commit", "-q", "--amend", "-m", "rewritten", cwd=self.up)
         self.upstream({"app.txt": "2\n"})
