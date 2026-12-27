@@ -366,7 +366,7 @@ class Workbench:
         self.cache = cache / "fork-workbench" / f"{name}-{key}"
 
     @classmethod
-    def open(cls, start: Path) -> "Workbench":
+    def open(cls, start: Path, operation: str) -> "Workbench":
         found = Git(start).run("rev-parse", "--show-toplevel", check=False)
         if found.returncode != 0:
             raise WorkbenchError(f"{start} is not inside a Git working tree")
@@ -376,7 +376,11 @@ class Workbench:
         path = root / CONFIG_NAME
         if not path.is_file():
             raise WorkbenchError(f"{path} not found")
-        return cls(Git(root), parse_config(path.read_text(encoding="utf-8")))
+        config = parse_config(path.read_text(encoding="utf-8"))
+        if root.match(f"fork-workbench/*/{operation}"):
+            # Called from the worktree of the waiting merge, which this command deletes at the end.
+            root = Path(Git(root).paths("worktree", "list", "--porcelain", "-z")[0].removeprefix("worktree "))
+        return cls(Git(root), config)
 
     # ── Branches and worktrees ──
 
@@ -428,6 +432,10 @@ class Workbench:
         if holder is None:
             self.git.run("update-ref", "-m", "workbench", f"refs/heads/{branch}", new, old or "")
             return
+        if not holder.root.is_dir():
+            raise WorkbenchError(
+                f"{branch} is checked out in {holder.root}, which is missing. If it was deleted, run 'git worktree prune'."
+            )
         if self.git.branch(branch) != old:
             raise WorkbenchError(f"{branch} moved while this command was running; run it again")
         # Unlike 'reset --keep', this keeps what is staged, and never replaces an ignored file.
@@ -440,6 +448,16 @@ class Workbench:
                 f"Commit, stash or move them first.\n{result.stderr.strip()}"
             )
 
+    def drop_worktree(self, path: Path) -> None:
+        """Delete a worktree of this tool in whatever state it is. Not with 'git worktree prune',
+        which also forgets worktrees of the user on a disk that is not mounted at the moment."""
+        command = ("worktree", "remove", "--force", "--force", str(path))  # Twice: also one that is locked.
+        self.git.run(*command, check=False)
+        shutil.rmtree(path, ignore_errors=True)
+        self.git.run(*command, check=False)  # Git refuses the first time if the folder was damaged.
+        if path.exists():
+            warn(f"could not delete all of {path}")
+
     @contextlib.contextmanager
     def temporary_checkout(self, commit: str) -> Iterator[Git]:
         self.cache.mkdir(parents=True, exist_ok=True)
@@ -448,9 +466,7 @@ class Workbench:
             self.git.run("worktree", "add", "--quiet", "--detach", str(path), commit, quiet_hooks=True)
             yield Git(path)
         finally:
-            self.git.run("worktree", "remove", "--force", str(path), check=False)
-            shutil.rmtree(path, ignore_errors=True)
-            self.git.run("worktree", "prune", check=False)
+            self.drop_worktree(path)
 
     # ── Gates ──
 
@@ -1110,6 +1126,10 @@ class Staged:
         self.target = target
         self.branch = f"workbench/{operation}"
         self.path = bench.cache / operation
+        # It is elsewhere if the repository or the cache directory has moved since.
+        holder = bench.checkout_of(self.branch)
+        if holder and holder.root.match(f"fork-workbench/*/{operation}"):
+            self.path = holder.root
         self.tree = Git(self.path)
 
     def exists(self) -> bool:
@@ -1123,9 +1143,7 @@ class Staged:
             )
 
     def remove(self) -> None:
-        self.git.run("worktree", "remove", "--force", str(self.path), check=False)
-        shutil.rmtree(self.path, ignore_errors=True)
-        self.git.run("worktree", "prune")
+        self.bench.drop_worktree(self.path)
         if self.exists():
             self.git.run("branch", "--quiet", "-D", self.branch)
 
@@ -1140,14 +1158,19 @@ class Staged:
 
     def start(self, base: str) -> None:
         self.bench.cache.mkdir(parents=True, exist_ok=True)
-        shutil.rmtree(self.path, ignore_errors=True)
-        self.git.run("worktree", "prune")
-        self.git.run("worktree", "add", "--quiet", "-b", self.branch, str(self.path), base, quiet_hooks=True)
+        if self.path.is_dir() and self.tree.run("status", "--porcelain", check=False).stdout:
+            raise WorkbenchError(f"{self.path} has uncommitted work, but not on {self.branch}. Save it, then delete that folder.")
+        self.bench.drop_worktree(self.path)
+        try:
+            self.git.run("worktree", "add", "--quiet", "-b", self.branch, str(self.path), base, quiet_hooks=True)
+        except BaseException:
+            self.remove()
+            raise
 
     def merge(self, base: str, source: str, message: str, protected: Sequence[str]) -> list[str]:
         """Merge source into base. Returns the conflicting paths, or commits and returns none."""
+        self.start(base)
         try:
-            self.start(base)
             conflicts = merge_commit(self.tree, base, source, message, protected)
         except BaseException:
             self.remove()
@@ -1159,7 +1182,7 @@ class Staged:
         if not self.exists():
             raise WorkbenchError(f"no {self.operation} is in progress")
         if not self.path.is_dir():
-            self.git.run("worktree", "prune")
+            self.bench.drop_worktree(self.path)
             self.git.run("worktree", "add", "--quiet", str(self.path), self.branch, quiet_hooks=True)
         merging = self.tree.run("rev-parse", "--verify", "--quiet", "MERGE_HEAD", check=False).returncode == 0
         work = self.tree.uncommitted()
@@ -1533,7 +1556,7 @@ def make_parser() -> argparse.ArgumentParser:
 def dispatch(args: argparse.Namespace) -> int:
     if args.command == "init":
         return init(args)
-    bench = Workbench.open(Path.cwd())
+    bench = Workbench.open(Path.cwd(), args.command)
     match args.command:
         case "status":
             return bench.status()

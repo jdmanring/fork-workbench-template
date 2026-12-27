@@ -419,6 +419,61 @@ class SyncTest(ForkCase):
         self.assertEqual(self.show("integration:app.txt"), "2")
 
 
+class WorktreeTest(ForkCase):
+    """The worktree of a waiting merge, and those of the user, in unusual states."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.upstream({"broken-test": "x\n"})
+
+    def test_continue_and_abort_from_inside_the_waiting_worktree(self) -> None:
+        self.fails("sync")
+        self.ok("sync", "--abort", cwd=self.staged())
+        self.assert_no_leftovers()
+        self.fails("sync")
+        self.commit({"broken-test": None}, "repair", self.staged())
+        self.assertIn("Pushed integration", self.ok("sync", "--continue", "--push", cwd=self.staged()))
+        self.assert_no_leftovers()
+
+    def test_abort_after_the_repository_or_the_cache_has_moved(self) -> None:
+        self.fails("sync")
+        self.ok("sync", "--abort", env={"XDG_CACHE_HOME": str(self.tmp / "other-cache")})
+        self.assert_no_leftovers()
+        self.fails("sync")
+        self.fork = self.fork.rename(self.tmp / "renamed")
+        self.ok("sync", "--abort")
+        self.assert_no_leftovers()
+
+    def test_abort_after_a_power_loss_during_the_checkout(self) -> None:
+        self.fails("sync")
+        self.git("worktree", "lock", "--reason", "initializing", str(self.staged()))
+        self.ok("sync", "--abort")
+        self.assert_no_leftovers()
+
+    def test_a_worktree_on_a_disk_that_is_not_mounted_is_kept(self) -> None:
+        other = self.tmp / "disk"
+        self.git("worktree", "add", "-q", "--detach", str(other), "develop")
+        mine = self.commit({"work.txt": "x\n"}, "work", other)
+        other.rename(self.tmp / "unplugged")
+        self.fails("sync")
+        self.ok("sync", "--abort")
+        (self.tmp / "unplugged").rename(other)
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=other), mine)
+
+    def test_a_branch_checked_out_in_a_deleted_folder(self) -> None:
+        self.git("worktree", "add", "-q", str(self.tmp / "gone"), "upstream-mirror")
+        shutil.rmtree(self.tmp / "gone")
+        self.assertIn("git worktree prune", self.fails("sync"))
+
+    def test_work_on_a_renamed_staging_branch_is_kept(self) -> None:
+        self.fails("sync")
+        self.git("branch", "-m", "workbench/sync", "keep")
+        work = self.staged() / "app.txt"
+        work.write_text("unsaved work\n")
+        self.assertIn("uncommitted work", self.fails("sync"))
+        self.assertEqual(work.read_text(), "unsaved work\n")
+
+
 class ProtectedTest(ForkCase):
     def test_conflict_in_a_protected_file_does_not_stop_the_sync(self) -> None:
         self.upstream({"README.md": "upstream 2\n"})
