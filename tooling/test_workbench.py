@@ -1134,6 +1134,27 @@ class ByHandTest(PatchCase):
         self.assertNotIn("without sync", self.ok("release", "--tag", "v1"))
         self.assertEqual(self.show("main:app.txt"), "2")
 
+    def test_upstream_merged_into_integration_by_hand_is_reported(self) -> None:
+        self.git("switch", "-q", "integration")
+        self.upstream({"app.txt": "2\n"})
+        self.git("fetch", "-q", "upstream")
+        self.git("merge", "-q", "--no-edit", "upstream/main")
+        self.assertNotIn("without sync", self.ok("status"))  # Without any LKG tag, nothing says what is old.
+        self.git("tag", "LKG-start", "integration^1")
+        output = self.ok("status")
+        self.assertIn("warning: integration has taken commits of upstream without sync", output)
+        for step in re.findall(r"^  \d\. (.+)$", output, re.MULTILINE):
+            done = subprocess.run(["bash", "-e", "-c", step.replace("python3 tooling/workbench.py", f"'{sys.executable}' '{TOOL}'")],
+                                  cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+            self.assertEqual(done.returncode, 0, step + done.stdout + done.stderr)
+        self.assertNotIn("warning:", self.ok("status"))
+
+    def test_what_sync_merged_without_a_tag_is_not_reported(self) -> None:
+        self.git("tag", "LKG-start", "integration")
+        self.upstream({"app.txt": "2\n"})
+        self.ok("sync", "--skip", "test")
+        self.assertNotIn("without sync", self.ok("status"))
+
     def test_a_release_after_a_rollback_is_not_refused(self) -> None:
         self.git("branch", "-f", "main", "upstream-mirror")
         self.git("tag", "LKG-start", "integration")

@@ -67,6 +67,7 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 | `merged ... and took it out again` | Git takes this patch for merged, so no build adds it. Run the command at the end of the message. If the branch is on GitHub: `git push --force-with-lease origin fix/thing` |
 | `the fork lost its own text in` | A conflict was settled with upstream's text alone. The message shows the lines that the fork had there. Put back what is still wanted, as [fork-only work](guide.md#do-fork-only-work), before you release |
 | `in no patch branch and not on integration` | Somebody made a change on `develop` itself. Nothing is lost yet. [Move work out of develop](guide.md#move-work-out-of-develop) |
+| `integration has taken commits of upstream without sync` | Somebody ran `git merge` or `git pull` with an upstream branch on `integration`. Do the numbered steps, the second one only if the first passes. If the message names protected files, put the fork's version back first: `git checkout <commit named> -- <file>` on `integration`, and commit |
 | `no LKG tag was made` | A gate was skipped, so `rollback` cannot return to this state. Run `gates integration`. If it passes, tag the state: `git tag LKG-<name> integration` |
 | `was NOT pushed` | `integration` is published and `upstream-mirror` is not. [A push failed](#a-push-failed) |
 | `could not delete all of` | Delete the folder named. A gate has left files there that you may not change; `chmod -R u+w <folder>` helps |

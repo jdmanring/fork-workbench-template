@@ -966,6 +966,25 @@ class Workbench:
             warn(f"{b.develop} has changes that are in no patch branch and not on {b.integration}: {', '.join(strays[:5])}{more}. "
                  f"The next rebuild would lose them. To put them in their place: docs/fork/guide.md, 'Move work out of develop'")
 
+    def warn_of_unchecked_integration(self) -> None:
+        """Upstream merged into integration with Git alone: no gate ran, and no file was protected."""
+        name = self.config.branches.integration
+        integration, upstream = self.find(name), self.git.commit(self.config.upstream_ref)
+        tags = self.known_good()
+        if integration is None or upstream is None or not tags:
+            return
+        rows = self.git.lines(
+            "log", "--first-parent", "--merges", "--format=%h %P %s", integration, "--not", *(sha for _, sha in tags)
+        )
+        for row in rows:
+            merge, first, source, subject = row.split(" ", 3)
+            if not subject.startswith("Merge upstream ") and self.git.is_ancestor(source, upstream):
+                protected = self.changes_to_protected(first, merge)
+                files = f" It changed these protected files: {', '.join(protected)}. Compare them with {first[:9]}." if protected else ""
+                warn(f"{name} has taken commits of upstream without sync, in the merge {merge}, so no gate has checked them.{files} "
+                     f"To make up for it:\n  1. {RUN} gates {name}\n  2. git tag LKG-checked-{merge} {name}")
+                return
+
     def merged_by_hand(self) -> str | None:
         """Why develop must not be released as it is: upstream was merged into it without sync."""
         c, b = self.config, self.config.branches
@@ -1837,6 +1856,7 @@ def dispatch(args: argparse.Namespace) -> int:
         if problem:
             warn(problem)
         else:
+            bench.warn_of_unchecked_integration()
             bench.warn_of_strays()
     return code
 

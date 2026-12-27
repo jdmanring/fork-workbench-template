@@ -68,7 +68,7 @@ A **gate** is a shell command from `workbench.toml`, such as a build or a test r
 | A gate is skipped | No last-known-good tag is made. |
 | Two patches break a gate only in combination | `build` bisects to the patch that introduced the failure. |
 | Upstream merged a patch as a squash or a rebase | `check` recognizes it by content and says that the branch can go. |
-| Someone merges upstream into `develop` by hand | `release` refuses, and prints the commands that put it right. |
+| Someone merges upstream by hand | On `develop`, `release` refuses. On `integration`, `status` and others warn. Both print the commands that put it right. |
 | Someone works on `develop` instead of on a branch, or merges `develop` into `integration` | `status`, `sync`, `build` and `release` name the files or the patch, and the guide has the way back. |
 | Upstream's test suite is hostile | In the scheduled workflow, the job that runs it has no token that can write. |
 
