@@ -124,28 +124,28 @@ Record a deliberate difference in [changes-from-upstream.md](changes-from-upstre
 For a change that was made on `develop` itself, so that no patch branch and not `integration` has it. Do not merge `develop` anywhere. Look at what it is:
 
 ```bash
-git diff integration develop -- <files>
+git diff integration...develop -- <files>
 ```
 
 What upstream could want becomes a patch. `develop` has it already, so there is nothing to cherry-pick:
 
 ```bash
 git switch -c fix/thing upstream-mirror
-git diff integration develop -- <files> | git apply --3way --index
-git commit -m "Describe the change"
+git diff --binary --no-renames integration...develop -- <files> | git apply --3way --index
+git commit -m "Describe the change" -- <files>
 ```
 
 What only the fork wants goes to `integration`:
 
 ```bash
 git switch integration
-git diff integration develop -- <files> | git apply --3way --index
-git commit -m "Describe the change"
+git diff --binary --no-renames integration...develop -- <files> | git apply --3way --index
+git commit -m "Describe the change" -- <files>
 git switch develop
 git merge --no-edit integration
 ```
 
-If one file has both, or a line of another patch, take out what does not belong before `git commit`. `git diff --cached` shows what will be committed.
+The three dots leave out what `integration` got since `develop` last took it in. If one file has both kinds of change, or lines of another patch, edit it and take out what does not belong before `git commit`. `git diff HEAD -- <files>` shows what will be committed. A renamed file needs both names in `<files>`.
 
 ## Bring in changes you already have
 

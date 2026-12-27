@@ -959,10 +959,12 @@ class Workbench:
         # What integration has and develop does not is waiting, not astray.
         current, conflicts = self.git.merge_tree(develop, integration)
         built, unknown = integration, set(conflicts)
+        taken: dict[str, str] = {}
         with contextlib.suppress(WorkbenchError):  # A wrong order is an error of build, not of this.
-            for commit in self.patch_branches().values():
+            for name, commit in self.patch_branches().items():
                 with contextlib.suppress(WorkbenchError):  # No common history.
                     state = self.in_develop(commit)
+                    tip = commit
                     if self.taken_back(integration, commit):
                         commit = self.as_new(commit)
                     tree, conflicts = self.git.merge_tree(built, commit)
@@ -971,26 +973,56 @@ class Workbench:
                         unknown.update(self.git.paths("diff", "--name-only", "-z", f"{mirror}...{commit}"))
                     elif state == "yes":
                         built = self.git.commit_tree(tree, built, commit)
-        strays = [path for path in self.git.paths("diff", "--name-only", "-z", built, current) if path not in unknown]
+                        taken[name] = tip
+        strays = [
+            path for path in self.git.paths("diff", "--no-renames", "--name-only", "-z", built, current) if path not in unknown
+        ]
         if not strays:
             return
         more = f" and {len(strays) - 5} more" if len(strays) > 5 else ""
-        belongs = (*self.config.protected, *SHIPPED, CONFIG_NAME)
-        own = set(self.git.paths("diff", "--name-only", "-z", built, current, "--", *belongs))
-        fork_only = [path for path in strays if path in own]
-        steps = []
-        for paths in (fork_only, [path for path in strays if path not in own]):
-            if not paths:
-                continue
-            take = f"git diff {b.integration} {b.develop} -- {shlex.join(paths)} | git apply --3way --index && git commit -m '<what it does>'"
-            if paths is fork_only:
-                steps.append(f"git switch {b.integration} && {take} && git switch {b.develop} && git merge --no-edit {b.integration}")
-            else:
-                steps.append(f"git switch -c fix/<name> {b.mirror} && {take} && git switch {b.develop}  # one such branch for each change")
-        listed = "\n".join(f"  {number}. {step}" for number, step in enumerate(steps, 1))
         warn(f"{b.develop} has changes that are in no patch branch and not on {b.integration}: {', '.join(strays[:5])}{more}. "
-             f"The next rebuild would lose them. To put them in their place:\n{listed}\n"
+             f"The next rebuild would lose them. To put them in their place:\n{self.steps_for_strays(built, current, strays, taken)}\n"
              f"For a change that only this fork wants, see docs/fork/guide.md, 'Move work out of develop'")
+
+    def steps_for_strays(self, built: str, current: str, strays: Sequence[str], taken: dict[str, str]) -> str:
+        """Commands that take each change out of develop to where it applies: integration, a new patch, or an old one."""
+        b = self.config.branches
+        start = self.git.commit_tree(f"{built}^{{tree}}")
+        change = self.git.commit_tree(current, start)
+
+        def misfits(target: str) -> set[str]:
+            return set(self.git.merge_tree(self.git.commit_tree(f"{target}^{{tree}}", start), change)[1])
+
+        belongs = (*self.config.protected, *SHIPPED, CONFIG_NAME)
+        own = set(self.git.paths("diff", "--no-renames", "--name-only", "-z", built, current, "--", *belongs))
+        fork_only = [path for path in strays if path in own]
+        rest = [path for path in strays if path not in own]
+        steps = []
+
+        def step(switch: str, paths: Sequence[str], then: str) -> None:
+            files = shlex.join(paths)
+            # Not the two branches: integration can be ahead of develop, and a patch can touch the same file.
+            # The paths at the end keep other staged work out of the commit.
+            steps.append(f"git switch {switch} && git diff --binary --no-renames {self.git.short(start)} {self.git.short(change)} -- {files} "
+                         f"| git apply --3way --index && git commit -m '<what it does>' -- {files} && git switch {b.develop}{then}")
+
+        if fork_only:
+            step(b.integration, fork_only, f" && git merge --no-edit {b.integration}")
+        held = misfits(b.mirror) if rest else set()
+        fresh = [path for path in rest if path not in held]
+        if fresh:
+            step(f"-c fix/<name> {b.mirror}", fresh, "  # one such branch for each change")
+        rest = [path for path in rest if path in held]
+        for name, commit in taken.items():  # A change of lines that a patch brought belongs to that patch.
+            touched = set(self.git.paths("diff", "--no-renames", "--name-only", "-z", f"{b.mirror}...{commit}")) & set(rest)
+            fitting = [path for path in rest if path in touched - misfits(commit)] if touched else []
+            if fitting:
+                step(shlex.quote(name), fitting, "")
+                rest = [path for path in rest if path not in fitting]
+        lines = [f"  {number}. {text}" for number, text in enumerate(steps, 1)]
+        if rest:
+            lines.append(f"  By hand, as they build on other changes: {', '.join(rest)}")
+        return "\n".join(lines)
 
     def warn_of_unchecked_integration(self) -> None:
         """Upstream merged into integration with Git alone: no gate ran, and no file was protected."""
@@ -1059,6 +1091,13 @@ class Workbench:
         develop = self.find(self.config.branches.develop)
         if develop is None:
             return "?"
+        upstream = self.git.commit(self.config.upstream_ref) or self.config.branches.mirror
+        base = self.git.run("merge-base", upstream, commit, check=False).stdout.strip()
+        if base and not self.git.is_ancestor(base, develop):
+            # The patch started from a newer upstream than develop has. That update is not part of the patch.
+            tree, conflicts = self.git.merge_tree(develop, base)
+            if not conflicts:
+                develop = self.git.commit_tree(tree, develop, base)
         if self.adds_nothing(develop, commit):
             return "yes"
         if not self.git.merge_tree(develop, commit)[1]:

@@ -881,6 +881,19 @@ class CheckTest(PatchCase):
         self.git("merge", "-q", "--no-edit", "fix/other")
         self.assertEqual(self.checked()["fix/other"]["problems"], ["is in integration too"])
 
+    def test_a_patch_from_a_newer_upstream_than_develop_has(self) -> None:
+        """develop took the patch, but not yet the update that the patch started from."""
+        self.git("tag", "LKG-start", "integration")
+        self.upstream({"new.txt": "x\n"})
+        self.ok("sync")
+        for name in ("fix/taken", "fix/waiting"):
+            self.patch(name, {f"{name[4:]}.txt": "x\n"})
+        self.git("switch", "-q", "develop")
+        self.git("cherry-pick", "fix/taken")
+        found = self.checked()
+        self.assertEqual((found["fix/taken"]["in_develop"], found["fix/waiting"]["in_develop"]), ("yes", "no"))
+        self.assertNotIn("warning:", self.ok("status"))
+
     def test_in_develop(self) -> None:
         self.patch("fix/picked", {"picked.txt": "x\n"})
         self.patch("fix/missing", {"missing.txt": "x\n"})
@@ -1203,6 +1216,58 @@ class RemoveTest(PatchCase):
         self.assertIn("develop has the same content", done.stdout)
         self.ok("release", "--tag", "v2")
         self.assertEqual(self.git("ls-tree", "--name-only", "main", "--", "thing.txt", "step0.txt", "keep-me.txt"), "keep-me.txt")
+
+
+class StrayStepsTest(PatchCase):
+    """What the warning prints is run as it is, so it has to work for every kind of change."""
+
+    def test_the_printed_steps_work_for_every_kind_of_change(self) -> None:
+        patch = "git switch -q -c fix/a upstream-mirror; sed -i.bak 's/^3$/three/' long.txt; rm long.txt.bak; echo a > a.txt; git add a.txt; git commit -qam a; git switch -q develop; git merge -q --no-edit fix/a"
+        change = "sed -i.bak 's/^{0}$/{1}/' long.txt; rm long.txt.bak"
+        kinds = {
+            "deleted": ("git rm -q gone.txt", ["gone.txt"]),
+            "renamed": ("git mv old.txt new.txt; echo more >> new.txt", ["new.txt", "old.txt"]),
+            "binary": ("printf 'a\\0b\\377' > b.bin; git add b.bin", ["b.bin"]),
+            "executable": ("chmod +x old.txt", ["old.txt"]),
+            "in a file of a patch": (f"{patch}; {change.format(25, 'x')}", ["long.txt"]),
+            "on a line of a patch": (f"{patch}; {change.format('three', 'x')}", None),
+            "in a file that a patch adds": (f"{patch}; echo b >> a.txt", None),
+        }
+        names = ("long.txt", "gone.txt", "old.txt")
+        self.upstream({name: "".join(f"{n}\n" for n in range(30)) + name for name in names})
+        self.ok("sync")
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--no-edit", "integration")
+        start = self.sha("develop")
+        for number, (kind, (script, files)) in enumerate(kinds.items()):
+            with self.subTest(kind):
+                self.git("reset", "-q", "--hard", start)
+                for branch in self.git("for-each-ref", "--format=%(refname:short)", "refs/heads/fix").split():
+                    self.git("branch", "-q", "-D", branch)
+                done = subprocess.run(["bash", "-e", "-c", f"{script}; git commit -qam stray"], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                # Upstream moves on in the same file, and develop does not have that yet.
+                self.upstream({"long.txt": "".join(f"{n}\n" for n in range(30)) + f"long.txt\nnew {number}\n"})
+                self.ok("sync")
+                (self.fork / "other.txt").write_text("not done yet\n")
+                self.git("add", "other.txt")
+                self.follow_steps(self.ok("status"))
+                self.assertEqual(self.git("status", "--short"), "A  other.txt")
+                self.git("rm", "-q", "-f", "other.txt")
+                self.assertNotIn("warning:", self.ok("status"))
+                branch = "fix/found" if files else "fix/a"
+                self.assertEqual(self.git("diff", "--no-renames", "--name-only", f"upstream-mirror...{branch}").split(), files or ["a.txt", "long.txt"])
+                self.assertNotIn(f"-new {number}", self.git("diff", f"upstream-mirror...{branch}"))
+                self.git("merge", "-q", "--no-edit", "integration")
+                self.assertIn("develop has the same content", self.ok("build"))
+
+    def follow_steps(self, output: str) -> None:
+        steps = re.findall(r"^  \d\. (.+)$", output, re.MULTILINE)
+        self.assertNotEqual(steps, [], output)
+        for step in steps:
+            step = step.partition("  # ")[0].replace("<name>", "found").replace("<what it does>", "Say what it does")
+            done = subprocess.run(["bash", "-e", "-c", step], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+            self.assertEqual(done.returncode, 0, step + done.stdout + done.stderr)
 
 
 class StrayTest(PatchCase):
