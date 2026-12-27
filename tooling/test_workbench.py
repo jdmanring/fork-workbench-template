@@ -143,6 +143,16 @@ class ForkCase(unittest.TestCase):
     def staged(self, operation: str = "sync") -> Path:
         return next((self.tmp / "cache" / "fork-workbench").glob(f"fork-*/{operation}"))
 
+    def shares_one_directory(self) -> bool:
+        """Whether Fork and fork are one directory name on this file system, as on macOS."""
+        probe = self.tmp / "probe"
+        probe.mkdir()
+        try:
+            (probe / "Probe").mkdir()
+            return (probe / "probe").exists()
+        finally:
+            shutil.rmtree(probe, ignore_errors=True)
+
     def assert_no_leftovers(self) -> None:
         self.assertEqual(self.git("branch", "--list", "workbench/*"), "")
         self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
@@ -199,10 +209,10 @@ class SyncTest(ForkCase):
         }, "own")
         self.upstream_index({"Workbench.toml": "x\n", "FORK/notes.txt": "x\n", "readme.MD/x": "x\n", "Forklift.txt": "x\n"})
         self.assertIn("Workbench.toml", self.ok("sync"))
-        self.assertEqual(
-            self.git("ls-tree", "-r", "--name-only", "integration").splitlines(),
-            ["Fork/own.txt", "Forklift.txt", "README.md", "app.txt", "fork/notes.txt", "keep.txt", "workbench.toml"],
-        )
+        ours = ["Forklift.txt", "README.md", "app.txt", "fork/notes.txt", "keep.txt", "workbench.toml"]
+        if not self.shares_one_directory():
+            ours.insert(0, "Fork/own.txt")
+        self.assertEqual(self.git("ls-tree", "-r", "--name-only", "integration").splitlines(), sorted(ours))
         self.upstream_index({"Workbench.toml": "y\n"})
         self.ok("sync")
         self.assertNotIn("Workbench.toml", self.git("ls-tree", "-r", "--name-only", "integration"))
