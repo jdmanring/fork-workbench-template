@@ -393,6 +393,10 @@ class SyncTest(ForkCase):
         self.assertIn("upstream has no branch, tag or commit 'develop'", self.fails("sync", "--to", "develop"))
         self.assertEqual(self.sha("upstream-mirror"), mirror)
 
+    def test_an_unpublished_release_is_not_reported_as_pushed(self) -> None:
+        self.ok("release", "--tag", "v1")
+        self.assertIn("git push --atomic origin main", self.fails("release", "--tag", "v2", "--push"))
+
     def test_a_refused_mirror_is_a_failure(self) -> None:
         hook = self.origin / "hooks/update"
         hook.write_text("#!/bin/sh\ncase $1 in *mirror*) exit 1;; esac\n")

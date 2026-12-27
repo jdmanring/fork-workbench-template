@@ -667,6 +667,15 @@ class Workbench:
         self.git.run("push", "--atomic", self.config.origin_remote, *refs)
         say(f"Pushed {branch}" + (f" and {tag}" if tag else ""))
 
+    def require_published(self, name: str) -> None:
+        """For --push with nothing to merge, so nothing was pushed by this command."""
+        origin = self.config.origin_remote
+        if self.git.out("ls-remote", origin, f"refs/heads/{name}").split()[:1] != [self.git.branch(name)]:
+            raise WorkbenchError(
+                f"{origin} does not have the current {name}, and it was not pushed, because there was nothing "
+                f"to merge. Push it, and its tag, yourself: git push --atomic {origin} {name} <tag>"
+            )
+
     def push_mirror(self) -> int:
         """Patches start from the published mirror, so it has to follow. It is pushed on its
         own, because a token without the workflow permission may push only the rest."""
@@ -964,6 +973,8 @@ class Workbench:
             develop = self.require(b.develop)
             if self.git.is_ancestor(develop, base):
                 say(f"{b.release} already contains {b.develop}.")
+                if args.push:
+                    self.require_published(b.release)
                 return 0
             conflicts = staged.merge(base, develop, f"Release {tag}", ())
             if conflicts:
