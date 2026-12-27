@@ -1765,6 +1765,12 @@ class DocsTest(unittest.TestCase):
             opens += re.findall(r"(?<!GIT_EDITOR=true )git (?:cherry-pick|rebase|revert) --continue", text)
             self.assertEqual(opens, [], page.name)
 
+    def test_no_recipe_of_the_guide_publishes_unasked(self) -> None:
+        """Agents run a block as it is, so publishing has to be a step that the reader adds."""
+        text = (self.ROOT / "docs/fork/guide.md").read_text(encoding="utf-8")
+        blocks = "".join(re.findall(r"```bash\n(.*?)```", text, re.DOTALL))
+        self.assertEqual(re.findall(r"^.*(?:git push|--push).*$", blocks, re.MULTILINE), [])
+
     def test_the_example_settings_are_valid(self) -> None:
         guide = (self.ROOT / "docs/fork/guide.md").read_text(encoding="utf-8")
         example = guide[guide.index("## Settings"):].split("```toml\n")[1].split("```")[0]

@@ -149,11 +149,12 @@ For fork-only work, do the same with a branch `fork/thing` from `integration`, a
 
 ```bash
 git switch develop
-python3 tooling/workbench.py sync --push    # without --push, nothing is published
+python3 tooling/workbench.py sync
 git merge --no-edit integration
 python3 tooling/workbench.py check
-git push origin develop
 ```
+
+This publishes nothing. If the result is to be published, use `sync --push` in place of `sync`, and `git push origin develop` at the end.
 
 NEVER use `git merge upstream/main` or `git pull upstream` instead. That skips the gates and the protection of the fork's own files, and `release` refuses the result.
 
@@ -269,8 +270,10 @@ From then on, change patches in their branches, and rebuild instead of cherry-pi
 
 ```bash
 python3 tooling/workbench.py build
-python3 tooling/workbench.py release --tag v1.4 --push
+python3 tooling/workbench.py release --tag v1.4
 ```
+
+This publishes nothing. If the release is to be published, add `--push`.
 
 `build` should say that `develop` has the same content. `release` merges `develop` into `main`, runs the gates on the result, and tags it. Without `--tag`, the tag is today's date in UTC, such as `v2026.08.03`. No gate can be skipped. A conflict or a failed gate is repaired as in a sync, with `release --continue` or `release --abort`.
 
@@ -290,8 +293,9 @@ python3 tooling/workbench.py gates hotfix/thing
 git switch main
 git merge --no-edit hotfix/thing
 git tag v1.4.1
-git push --atomic origin main v1.4.1
 ```
+
+To publish it: `git push --atomic origin main v1.4.1`.
 
 Then make it a patch, which also brings it into `develop`. A commit that is in no patch branch is lost in the next rebuild:
 

@@ -4,7 +4,7 @@ This project is a fork of another project, which is called **upstream**. This pa
 
 ## Before you edit a file
 
-Several jobs? Do them one at a time, each on a branch of its own, and commit before you start the next. Find the job here, and run its first command **before** the first edit:
+Several jobs? Do them one at a time, each on a **new branch of its own**, and commit before you start the next. A bug fix never goes on the branch of a README correction. Find the job here, and run its first command **before** the first edit:
 
 | You were asked to | First command | Then follow |
 |---|---|---|
