@@ -8,6 +8,7 @@ name: Test
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -21,12 +22,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        # Not on macOS for a push: GitHub is often short of these machines, and a job that gets none
+        # within 15 minutes counts as failed. Run the tests on a Mac before a push, or start this
+        # workflow by hand.
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
         python: ["3.11", "3.14"]
-        # One is enough to test the system. GitHub is often short of these machines.
-        include:
+        exclude:
           - os: macos-latest
-            python: "3.14"
+            python: "3.11"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

@@ -11,12 +11,14 @@ The branch model in `docs/fork/guide.md` (`upstream-mirror`, `integration`, `dev
 ## Commands
 
 ```bash
-python3 tooling/test_workbench.py                      # all tests, about 40 seconds
+python3 tooling/test_workbench.py                      # all tests, one to two minutes
 python3 tooling/test_workbench.py SyncTest             # one class
 python3 tooling/test_workbench.py SyncTest.test_abort  # one test
 uv run --no-project --python 3.11 python tooling/test_workbench.py   # oldest supported Python
 uvx --from actionlint-py actionlint                    # after editing a workflow
 ```
+
+A push is not tested on macOS by GitHub (see `test.yml`), so run all tests on a Mac before it. `python3` MUST be 3.11 or newer on its `PATH`, as `WorkflowTest` calls it by that name.
 
 There is no build step and no dependency. The script itself cannot run in this checkout, because it needs a fork; use the tests.
 
