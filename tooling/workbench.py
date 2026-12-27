@@ -1231,12 +1231,14 @@ def merge_commit(tree: Git, base: str, source: str, message: str, protected: Seq
             say(f"{line} Check that it still fits.")
         elif line.startswith("Path updated:"):
             say(line)
+    if protected:
+        # Before the restore: a case variant of a protected name that is still in the index
+        # makes 'git rm' of the protected name fail on a file system that ignores case.
+        drop_case_variants(tree, base, protected)
     for path in protected:
         tree.run("rm", "-r", "-f", "--quiet", "--ignore-unmatch", "--", path, quiet_hooks=True)
         if tree.paths("ls-tree", "-r", "--name-only", "-z", base, "--", path):
             tree.run("checkout", "--quiet", base, "--", path, quiet_hooks=True)
-    if protected:
-        drop_case_variants(tree, base, protected)
     conflicts = tree.unmerged()
     if not conflicts:
         tree.run("commit", "--quiet", "--allow-empty", "-m", message, quiet_hooks=True)
@@ -1253,11 +1255,9 @@ def drop_case_variants(tree: Git, base: str, protected: Sequence[str]) -> None:
         if any(folded == name or folded.startswith(f"{name}/") for name in names):
             say(f"Left out, because it differs from a protected path only in case: {path}")
             # 'git rm' would also unlink the worktree path, which on a file system that ignores
-            # case is the protected file itself. The index alone decides what the commit holds.
+            # case is the protected file itself. Only the index is changed here; the restore of
+            # protected paths that follows replaces the file.
             tree.run("update-index", "--force-remove", "--", path)
-            file = tree.root / path
-            if file.is_file():
-                file.unlink()
 
 
 # ── Setup ───────────────────────────────────────────────────────────────────
