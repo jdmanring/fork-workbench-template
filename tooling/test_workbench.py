@@ -1347,6 +1347,23 @@ class TakenBackTest(PatchCase):
     def test_the_guide_takes_a_patch_out_that_came_with_develop(self) -> None:
         self.take_out_and_keep("develop", spread=False)
 
+    def test_a_branch_name_cannot_run_a_command_through_a_printed_one(self) -> None:
+        """Git allows this name, and whoever may push to the fork can choose it."""
+        name = "fix/a$(touch${IFS}pwned);touch${IFS}pwned;'"
+        self.env["GIT_COMMITTER_DATE"] = "2026-01-01T00:00:00Z"
+        self.patch(name, {"a.txt": "x\n"})
+        del self.env["GIT_COMMITTER_DATE"]
+        self.merge(name)
+        self.git("switch", "-q", "integration")
+        self.git("revert", "--no-edit", "-m", "1", "HEAD")
+        self.git("switch", "-q", "develop")
+        old = self.sha(name)
+        printed = re.search(r"To renew it: (.+)$", self.ok("status"), re.MULTILINE)
+        self.assertIsNotNone(printed)
+        self.shell(printed[1])
+        self.assertFalse((self.fork / "pwned").exists())
+        self.assertNotEqual(self.sha(name), old)
+
     def test_a_patch_that_develop_merged_and_reverted_is_not_in_develop(self) -> None:
         self.patch("fix/merged", {"merged.txt": "x\n"})
         self.git("merge", "-q", "--no-edit", "--no-ff", "fix/merged")
@@ -1910,6 +1927,14 @@ class InitTest(ForkCase):
     @unittest.skipUnless((TOOL.parents[1] / ".git").exists(), "the template is not a Git checkout")
     def test_refuses_to_run_in_the_template(self) -> None:
         self.assertIn("template itself", self.fails("init", cwd=TOOL.parent))
+
+
+class NamesTest(unittest.TestCase):
+    def test_a_name_that_a_shell_would_run_is_refused(self) -> None:
+        for text in ('[branches]\ndevelop = "a;touch b"', '[branches]\nmirror = "$(id)"', 'origin_remote = "a b"', 'upstream_remote = "--exec=id"'):
+            with self.subTest(text), self.assertRaisesRegex(workbench.WorkbenchError, "is no plain name"):
+                workbench.parse_config(text)
+        workbench.parse_config('upstream_branch = "release/2.x+fix"\n[branches]\ndevelop = "team/next_1"')
 
 
 class DocsTest(unittest.TestCase):

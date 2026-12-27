@@ -96,6 +96,7 @@ What `check` writes in the column Notes is explained in [Keep patches applicable
 | `must be a non-empty ...`, `must be a table` | The value has the wrong type. [Settings](guide.md#settings) has an example of each |
 | `write each gate as a [[gate]] section` | Two pairs of brackets, and `gate`, not `gates` |
 | `two gates have the same name`, `two entries of [branches] name the same branch` | Give each its own name |
+| `is no plain name` | The commands that the script prints contain this name, and a shell would read more into it. Rename the branch or remote |
 | `[patches]: forbidden pattern` | The regular expression is not valid. The message says where |
 | `protected path ... must be a file or directory in the repository` | Write it from the top of the repository, without `/` in front and without `..` |
 | `[patches] order names no patch branch` | The branch is gone or renamed. Take it out of `order` |

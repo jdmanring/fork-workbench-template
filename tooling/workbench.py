@@ -198,6 +198,10 @@ def parse_config(text: str) -> Config:
             raise WorkbenchError(f"[patches]: forbidden pattern {pattern!r}: {error}") from None
     config = replace(build_section(Config, data, CONFIG_NAME), gates=gates)
     names = [getattr(config.branches, f.name) for f in fields(Branches)]
+    for name in (*names, config.upstream_remote, config.upstream_branch, config.origin_remote):
+        # The messages print commands with these names, and people and agents run them as they are.
+        if shlex.quote(name) != name or name.startswith("-"):
+            raise WorkbenchError(f"{CONFIG_NAME}: {name!r} is no plain name; use letters, digits and any of . _ / + -")
     if len(set(names)) != len(names):
         raise WorkbenchError(f"{CONFIG_NAME}: two entries of [branches] name the same branch")
     for path in config.protected:
@@ -827,7 +831,8 @@ class Workbench:
                 sha, ref = row.split(" ", 1)
                 name = ref.removeprefix(prefix)
                 wanted = any(fnmatch.fnmatchcase(name, p) for p in settings.branches)
-                if wanted and not any(fnmatch.fnmatchcase(name, p) for p in settings.ignore):
+                # Git would read a name that starts with a dash as an option.
+                if wanted and not name.startswith("-") and not any(fnmatch.fnmatchcase(name, p) for p in settings.ignore):
                     found[name] = sha
         missing = [name for name in settings.order if name not in found]
         if missing:
@@ -1042,7 +1047,7 @@ class Workbench:
         return not conflicts and tree != self.git.out("rev-parse", f"{target}^{{tree}}")
 
     def renewal(self, name: str) -> str:
-        return f"git rebase --force-rebase {self.config.branches.mirror} {name}"
+        return f"git rebase --force-rebase {self.config.branches.mirror} {shlex.quote(name)}"
 
     def in_develop(self, commit: str) -> str:
         develop = self.find(self.config.branches.develop)
@@ -1706,7 +1711,7 @@ def init(args: argparse.Namespace) -> int:
         if blocking:
             raise WorkbenchError(
                 f"git cannot create the branch {name} beside {', '.join(blocking[:5])}. Rename each one first, "
-                f"for example: git branch -m {blocking[0]} topic/{blocking[0].removeprefix(name + '/')}"
+                f"for example: git branch -m {shlex.quote(blocking[0])} {shlex.quote('topic/' + blocking[0].removeprefix(name + '/'))}"
             )
 
     if args.remote in git.lines("remote"):
