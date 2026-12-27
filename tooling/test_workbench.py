@@ -1970,7 +1970,7 @@ class StatusTest(ForkCase):
         self.upstream({"app.txt": "2\n"})
         self.git("fetch", "-q", "upstream")
         output = self.ok("status")
-        self.assertIn("upstream/main -> integration: 1 commit waiting", output)
+        self.assertIn("upstream/main -> integration: 1 commit waiting, as of the last fetch", output)
         self.assertIn("newest LKG: none", output)
         self.assertIn("gates: build, test", output)
 

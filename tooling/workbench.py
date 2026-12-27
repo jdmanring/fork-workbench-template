@@ -1242,7 +1242,8 @@ class Workbench:
             if source is None or sink is None:
                 say(f"{label} -> {target}: {label if source is None else target} is not in this clone")
             else:
-                say(f"{label} -> {target}: {plural(self.git.count(source, f'^{sink}'), 'commit')} waiting")
+                say(f"{label} -> {target}: {plural(self.git.count(source, f'^{sink}'), 'commit')} waiting"
+                    + (", as of the last fetch. 'check' and 'sync' look for new ones" if ref == c.upstream_ref else ""))
         tags = self.known_good()
         say(f"newest LKG: {tags[0][0] if tags else 'none'}")
         say(f"gates: {', '.join(g.name for g in c.gates) or 'NONE CONFIGURED'}")
