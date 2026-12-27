@@ -208,6 +208,29 @@ class SyncTest(ForkCase):
         self.ok("sync")
         self.assertNotIn("Workbench.toml", self.git("ls-tree", "-r", "--name-only", "integration"))
 
+    def test_a_protected_file_upstream_turns_into_a_folder_is_settled(self) -> None:
+        """A protected path at the top of which upstream and the fork disagree is not a question
+        for the user: the fork's version wins there, whatever shape upstream gave the name."""
+        self.upstream({"README.md": None})
+        self.upstream_index({"README.md/x": "x\n"})
+        self.ok("sync")
+        self.assertEqual(self.git("ls-tree", "--name-only", "integration", "--", "README.md"), "README.md")
+        self.assertEqual(self.show("integration:README.md"), "fork")
+        self.assert_no_leftovers()
+
+    def test_a_protected_folder_upstream_turns_into_a_file_is_settled(self) -> None:
+        self.upstream({"fork": "upstream made this a file\n"})
+        self.ok("sync")
+        self.assertEqual(self.git("ls-tree", "-r", "--name-only", "integration", "--", "fork").split(), ["fork/notes.txt"])
+        self.assert_no_leftovers()
+
+    def test_a_conflict_in_a_file_named_like_a_moved_one_reaches_the_user(self) -> None:
+        self.commit({"README.md~old": "fork\n"}, "keep the old text")
+        self.upstream({"README.md~old": "upstream\n"})
+        before = self.sha("integration")
+        self.assertIn("  README.md~old\n", self.fails("sync"))
+        self.assertEqual(self.sha("integration"), before)
+
     def test_an_ignored_file_is_never_overwritten(self) -> None:
         self.commit({".gitignore": "local.env\n"}, "ignore")
         (self.fork / "local.env").write_text("mine\n")

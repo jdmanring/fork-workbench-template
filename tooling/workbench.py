@@ -1279,6 +1279,7 @@ def merge_commit(tree: Git, base: str, source: str, message: str, protected: Seq
             tree.run("clean", "-fdq", "--", path, quiet_hooks=True)
         else:
             tree.run("clean", "-fdqx", "--", path, quiet_hooks=True)
+    drop_moved_aside(tree, base, source, protected)
     conflicts = tree.unmerged()
     if not conflicts:
         tree.run("commit", "--quiet", "--allow-empty", "-m", message, quiet_hooks=True)
@@ -1298,6 +1299,20 @@ def drop_case_variants(tree: Git, base: str, protected: Sequence[str]) -> None:
             # case is the protected file itself. Only the index is changed here; the restore of
             # protected paths that follows replaces the file.
             tree.run("update-index", "--force-remove", "--", path)
+
+
+def drop_moved_aside(tree: Git, base: str, source: str, protected: Sequence[str]) -> None:
+    """Where a protected path is a file on one side and a folder on the other, git moves the file
+    aside, to README.md~HEAD or fork~<commit>, and reports a conflict there. The protected path is
+    back in its place, so that copy goes. A name that either side has is a real file, not a copy."""
+    prefixes = tuple(f"{PurePosixPath(path)}~" for path in protected)
+    moved = [path for path in tree.unmerged() if path.startswith(prefixes)]
+    if not moved:
+        return
+    real = {path for side in (base, source) for path in tree.paths("ls-tree", "-r", "--name-only", "-z", side)}
+    for path in moved:
+        if path not in real:
+            tree.run("rm", "--quiet", "--force", "--", path, quiet_hooks=True)
 
 
 # ── Setup ───────────────────────────────────────────────────────────────────
