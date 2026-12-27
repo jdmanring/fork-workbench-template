@@ -376,8 +376,7 @@ class Workbench:
         if found.returncode != 0:
             raise WorkbenchError(f"{start} is not inside a Git working tree")
         root = Path(found.stdout.rstrip("\n"))
-        if Git(root).out("rev-parse", "--is-shallow-repository") == "true":
-            raise WorkbenchError("this clone is shallow, so its history cannot be compared: git fetch --unshallow")
+        refuse_shallow(Git(root))
         path = root / CONFIG_NAME
         if not path.is_file():
             raise WorkbenchError(f"{path} not found")
@@ -1430,6 +1429,11 @@ def gate_text(gates: Sequence[tuple[str, str]]) -> str:
     return "\n".join(f"[[gate]]\nname = {json.dumps(name)}\nrun = {json.dumps(run)}\n" for name, run in gates)
 
 
+def refuse_shallow(git: Git) -> None:
+    if git.out("rev-parse", "--is-shallow-repository") == "true":
+        raise WorkbenchError("this clone is shallow, so its history cannot be compared: git fetch --unshallow")
+
+
 def refuse_links(root: Path, path: Path) -> None:
     """A link in upstream's tree would send what init writes to any place of upstream's choice."""
     for part in (path, *path.parents):
@@ -1450,6 +1454,7 @@ def init(args: argparse.Namespace) -> int:
     absent = [name for name in SHIPPED if not (template / name).exists()]
     if absent:
         raise WorkbenchError(f"{template} is not a complete copy of the template: no {', '.join(absent)}")
+    refuse_shallow(git)
     names = Branches()
     config = Config(upstream_remote=args.remote)
     # Look on origin too: a fresh clone has no local copies of these branches.
@@ -1460,6 +1465,14 @@ def init(args: argparse.Namespace) -> int:
         raise WorkbenchError(f"already set up: {names.integration} has a {CONFIG_NAME}")
     if integration and git.branch(SETUP_BRANCH):
         raise WorkbenchError(f"branch {SETUP_BRANCH} exists already; merge or delete it first")
+    for name in () if integration else (names.mirror, names.integration, names.develop):
+        # Git cannot have both. It would refuse halfway, with some of the branches made.
+        blocking = git.lines("for-each-ref", "--format=%(refname:lstrip=2)", f"refs/heads/{name}/")
+        if blocking:
+            raise WorkbenchError(
+                f"git cannot create the branch {name} beside {', '.join(blocking[:5])}. Rename each one first, "
+                f"for example: git branch -m {blocking[0]} topic/{blocking[0].removeprefix(name + '/')}"
+            )
 
     if args.remote in git.lines("remote"):
         if args.upstream and args.upstream != git.out("remote", "get-url", args.remote):

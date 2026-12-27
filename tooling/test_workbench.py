@@ -1369,6 +1369,20 @@ class InitTest(ForkCase):
         self.clone()
         self.assertIn("upstream/dev", self.ok("init", "--upstream", str(self.up), cwd=self.new))
 
+    def test_a_branch_that_is_in_the_way_is_named_before_anything_changes(self) -> None:
+        self.clone()
+        self.git("branch", "develop/thing", cwd=self.new)
+        output = self.fails("init", "--upstream", str(self.up), cwd=self.new)
+        self.assertIn("git branch -m develop/thing", output)
+        self.assertEqual(self.git("branch", "--format=%(refname:short)", cwd=self.new).split(), ["develop/thing", "main"])
+        self.assertEqual(self.git("remote", cwd=self.new), "origin")
+
+    def test_a_shallow_clone_is_refused(self) -> None:
+        self.upstream({"app.txt": "2\n"})
+        self.git("clone", "-q", "--depth", "1", f"file://{self.up}", str(self.new), cwd=self.tmp)
+        self.assertIn("git fetch --unshallow", self.fails("init", "--upstream", str(self.up), cwd=self.new))
+        self.assertEqual(self.git("branch", "--format=%(refname:short)", cwd=self.new), "main")
+
     def test_nothing_changes_on_error(self) -> None:
         self.upstream({"workbench.toml": "theirs\n"})
         self.clone()
