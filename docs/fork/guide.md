@@ -6,6 +6,7 @@ Every task in a fork that uses the workbench, and every setting. New here? Do th
 |---|---|
 | Decide where a change belongs | [Branches](#branches) |
 | Change something | [Make a patch](#make-a-patch), [Do fork-only work](#do-fork-only-work) |
+| Repair a commit made on the wrong branch | [Move work out of develop](#move-work-out-of-develop), [Take a patch out of integration](#take-a-patch-out-of-integration) |
 | Bring in changes from before the workbench | [Bring in changes you already have](#bring-in-changes-you-already-have) |
 | Get what is new upstream | [Take new upstream commits](#take-new-upstream-commits), [Undo a sync](#undo-a-sync) |
 | Keep my patches working | [Keep patches applicable](#keep-patches-applicable), [Rebuild from the patches](#rebuild-from-the-patches) |
@@ -97,14 +98,33 @@ git merge --no-edit integration
 
 Record a deliberate difference in [changes-from-upstream.md](changes-from-upstream.md).
 
-**Made the commit on `develop` by mistake?** Copy that one commit to `integration`. Do not merge `develop` there:
+### Move work out of develop
+
+For a change that was made on `develop` itself, so that no patch branch and not `integration` has it. Do not merge `develop` anywhere. Look at what it is:
+
+```bash
+git diff integration develop -- <files>
+```
+
+What upstream could want becomes a patch. `develop` has it already, so there is nothing to cherry-pick:
+
+```bash
+git switch -c fix/thing upstream-mirror
+git diff integration develop -- <files> | git apply --3way --index
+git commit -m "Describe the change"
+```
+
+What only the fork wants goes to `integration`:
 
 ```bash
 git switch integration
-git cherry-pick <commit>
+git diff integration develop -- <files> | git apply --3way --index
+git commit -m "Describe the change"
 git switch develop
 git merge --no-edit integration
 ```
+
+If one file has both, or a line of another patch, take out what does not belong before `git commit`. `git diff --cached` shows what will be committed.
 
 ## Bring in changes you already have
 

@@ -1091,6 +1091,7 @@ class ByHandTest(PatchCase):
         self.git("fetch", "-q", "upstream")
         self.git("merge", "-q", "--no-edit", "upstream/main")
         self.assertIn("without sync", self.ok("status"))
+        self.assertNotIn("in no patch branch", self.ok("status"))  # Upstream's files are nobody's patch.
         before = self.sha("main")
         self.assertIn("without sync", self.fails("release", "--tag", "v1"))
         self.assertEqual(self.sha("main"), before)
@@ -1141,6 +1142,68 @@ class RemoveTest(PatchCase):
         self.assertIn("develop has the same content", done.stdout)
         self.ok("release", "--tag", "v2")
         self.assertEqual(self.git("ls-tree", "--name-only", "main", "--", "thing.txt", "step0.txt", "keep-me.txt"), "keep-me.txt")
+
+
+class StrayTest(PatchCase):
+    """Work that only develop has is not lost yet, but the next rebuild would drop it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.git("branch", "-f", "main", "upstream-mirror")
+        self.patch("fix/a", {"a.txt": "x\n"})
+        self.git("switch", "-q", "develop")
+        self.git("cherry-pick", "upstream-mirror..fix/a")
+
+    def strays(self) -> str:
+        output = self.ok("status")
+        return output.partition("in no patch branch")[2].splitlines()[0] if "in no patch branch" in output else ""
+
+    def test_work_made_on_develop_is_named(self) -> None:
+        self.assertEqual(self.strays(), "")
+        self.commit({"mine.txt": "x\n"}, "made in the wrong place")
+        self.assertIn("mine.txt", self.strays())
+        self.assertNotIn("a.txt", self.strays())
+        self.assertRegex(self.ok("release", "--tag", "v1"), "warning: develop has .*mine.txt")
+
+    def test_work_hidden_in_a_merge_is_named(self) -> None:
+        self.upstream({"u.txt": "x\n"})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-commit", "--no-ff", "integration")
+        self.commit({"mine.txt": "x\n"}, "Merge integration, and more")
+        self.assertIn("mine.txt", self.strays())
+        self.assertNotIn("u.txt", self.strays())
+
+    def test_what_is_in_order_is_not_named(self) -> None:
+        self.patch("fix/not-taken-yet", {"later.txt": "x\n"})
+        self.assertEqual(self.strays(), "")
+        self.git("switch", "-q", "integration")
+        self.commit({"fork.txt": "x\n"}, "fork-only work, not merged into develop yet")
+        self.assertEqual(self.strays(), "")
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.assertEqual(self.strays(), "")
+
+    def test_the_resolution_of_a_conflict_is_not_named(self) -> None:
+        self.patch("fix/b", {"app.txt": "patch\n"})
+        self.git("cherry-pick", "upstream-mirror..fix/b")
+        self.upstream({"app.txt": "2\n"})
+        self.ok("sync")
+        subprocess.run(["git", "merge", "-q", "--no-edit", "integration"], cwd=self.fork, env=self.env, capture_output=True, check=False)
+        self.commit({"app.txt": "both\n"}, "Merge integration")
+        self.assertEqual(self.strays(), "")
+
+    def test_the_guide_puts_it_in_its_place(self) -> None:
+        self.commit({"app.txt": "better\n", "fork.txt": "x\n"}, "two jobs in one commit")
+        guide = (TOOL.parents[1] / "docs/fork/guide.md").read_text(encoding="utf-8")
+        blocks = guide[guide.index("### Move work out of develop"):].split("```bash\n")[1:4]
+        patch, fork_only = (block.split("```")[0] for block in blocks[1:])
+        patch, fork_only = patch.replace("<files>", "app.txt"), fork_only.replace("<files>", "fork.txt")
+        done = subprocess.run(["bash", "-e", "-c", patch + fork_only], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.strays(), "")
+        self.assertEqual(self.git("diff", "--name-only", "upstream-mirror", "fix/thing"), "app.txt")
+        self.assertEqual(self.show("integration:fork.txt"), "x")
+        self.assertIn("develop has the same content", self.ok("build"))
 
 
 class HotfixTest(PatchCase):

@@ -1,24 +1,27 @@
 # Fork management
 
-This project is a fork of another project, which is called **upstream**. This page says how to work in the fork, for people and for AI agents. Read it before you create a branch, commit, merge or release.
+This project is a fork of another project, which is called **upstream**. This page says how to work in the fork, for people and for AI agents. Read it before you edit a file.
 
-## Find your task
+## Before you edit a file
 
-| You were asked to | Do this. NEVER improvise it with other Git commands |
-|---|---|
-| Fix a bug, add a feature, change the code | [Make a patch](guide.md#make-a-patch) |
-| Change the fork's own name, README, settings or this directory, or correct a typo there | [Do fork-only work](guide.md#do-fork-only-work) |
-| Bring in what is new upstream, update, merge upstream | [Take new upstream commits](guide.md#take-new-upstream-commits) |
-| Take out, drop or undo one of our changes | [Remove a patch from the fork](guide.md#remove-a-patch-from-the-fork) |
-| Undo an update from upstream | [Undo a sync](guide.md#undo-a-sync) |
-| Release, publish | [Release](guide.md#release) |
-| Send a change to upstream | [Filing guide](filing-guide.md) |
-| Deal with an error or a warning | [Runbook](runbook.md) |
-| See where things stand | `python3 tooling/workbench.py status`, which changes nothing |
+Several jobs? Do them one at a time, each on a branch of its own, and commit before you start the next. Find the job here, and run its first command **before** the first edit:
+
+| You were asked to | First command | Then follow |
+|---|---|---|
+| Fix a bug, add a feature, change the code | `git switch -c fix/thing upstream-mirror` | [Make a patch](guide.md#make-a-patch) |
+| Change the fork's own name, README, settings or this directory, or correct a typo there | `git switch -c fork/thing integration` | [Do fork-only work](guide.md#do-fork-only-work) |
+| Bring in what is new upstream, update, merge upstream | `python3 tooling/workbench.py sync` | [Take new upstream commits](guide.md#take-new-upstream-commits) |
+| Take out, drop or undo one of our changes | `git log --oneline --no-merges integration..develop` | [Remove a patch from the fork](guide.md#remove-a-patch-from-the-fork) |
+| Undo an update from upstream | `python3 tooling/workbench.py rollback --list` | [Undo a sync](guide.md#undo-a-sync) |
+| Release, publish | `python3 tooling/workbench.py build` | [Release](guide.md#release) |
+| Send a change to upstream | `python3 tooling/workbench.py check --ready fix/thing` | [Filing guide](filing-guide.md) |
+| Deal with an error or a warning | `python3 tooling/workbench.py status` | [Runbook](runbook.md) |
+
+`tooling/workbench.py` is on `develop`: run `git switch develop` first. NEVER edit a file while `git branch --show-current` says `develop` or `main`.
 
 ## Rules
 
-1. **Two kinds of change.** If upstream could want it, it is a **patch**, on a branch from `upstream-mirror`. If only this fork wants it, it is **fork-only work**, on a branch from `integration`. If in doubt, it is a patch.
+1. **Two kinds of change.** If upstream could want it, it is a **patch**, and its branch starts from `upstream-mirror`. If only this fork wants it, it is **fork-only work**, and its branch starts from `integration`. If in doubt, it is a patch. `develop` collects both, and is no place to make either.
 2. **One direction.** Upstream comes in through `sync` alone. Then `integration` is merged into `develop`, and `release` merges `develop` into `main`. NEVER run `git merge` or `git pull` with an upstream branch. NEVER merge `develop` into `integration`, or either one into a patch branch.
 3. **Hands off.** NEVER commit to `upstream-mirror`, `candidate`, `workbench/*` or `main`. The script moves them. The one exception is a [hotfix](guide.md#release) on `main`.
 4. **Where you stand.** A patch branch has neither the script nor these pages, because upstream does not have them. Run `git switch develop` to use the script. To read a page from any branch: `git show develop:docs/fork/guide.md`.
@@ -46,9 +49,9 @@ An AI agent MUST NOT do these unless a person asked for that very step: open an 
 An agent does not find this page by itself. Put these lines into the file that it reads at the start, such as `AGENTS.md` or `CLAUDE.md`, as fork-only work:
 
 ```
-This is a fork. Before you create a branch, commit, merge or release:
-git show develop:docs/fork/README.md
-Find the task in its table and follow its rules.
+This is a fork, and each kind of change belongs on another branch.
+Before you edit a file, run: git show develop:docs/fork/README.md
+Find each job in its table, and run the command given there first.
 ```
 
 The [license](LICENSE) in this directory covers the workbench: `tooling/workbench.py`, `.github/workflows/sync-upstream.yml` and the documentation here. It does not change the license of the project, or of your patches.

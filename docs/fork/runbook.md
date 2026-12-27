@@ -64,6 +64,7 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 | Message | Do this |
 |---|---|
 | `is in integration too` | Somebody merged `develop` or a patch into `integration`. [Take a patch out of integration](guide.md#take-a-patch-out-of-integration) |
+| `in no patch branch and not on integration` | Somebody made a change on `develop` itself. Nothing is lost yet. [Move work out of develop](guide.md#move-work-out-of-develop) |
 | `no LKG tag was made` | A gate was skipped, so `rollback` cannot return to this state. Run `gates integration`. If it passes, tag the state: `git tag LKG-<name> integration` |
 | `was NOT pushed` | `integration` is published and `upstream-mirror` is not. [A push failed](#a-push-failed) |
 | `could not delete all of` | Delete the folder named. A gate has left files there that you may not change; `chmod -R u+w <folder>` helps |

@@ -885,6 +885,34 @@ class Workbench:
             warn(f"{', '.join(found)} is in {b.integration} too, so no build can leave it out. Somebody merged {b.develop} or "
                  f"the patch there. To repair it: docs/fork/guide.md, 'Take a patch out of integration'")
 
+    def warn_of_strays(self) -> None:
+        """Compare develop with integration plus the patches that it has taken, without a checkout."""
+        b = self.config.branches
+        mirror, integration, develop = self.find(b.mirror), self.find(b.integration), self.find(b.develop)
+        if mirror is None or integration is None or develop is None:
+            return
+        # What integration has and develop does not is waiting, not astray.
+        current, conflicts = self.git.merge_tree(develop, integration)
+        built, unknown = integration, set(conflicts)
+        with contextlib.suppress(WorkbenchError):  # A wrong order is an error of build, not of this.
+            for commit in self.patch_branches().values():
+                with contextlib.suppress(WorkbenchError):  # No common history.
+                    state = self.in_develop(commit)
+                    tree, conflicts = self.git.merge_tree(built, commit)
+                    if state == "differs" or (state == "yes" and conflicts):
+                        # Somebody has settled this by hand in develop, so any content can be right.
+                        unknown.update(self.git.paths("diff", "--name-only", "-z", f"{mirror}...{commit}"))
+                    elif state == "yes":
+                        built = self.git.out(
+                            "-c", "user.name=workbench", "-c", "user.email=workbench@localhost",
+                            "commit-tree", tree, "-p", built, "-p", commit, "-m", "compare",
+                        )
+        strays = [path for path in self.git.paths("diff", "--name-only", "-z", built, current) if path not in unknown]
+        if strays:
+            more = f" and {len(strays) - 5} more" if len(strays) > 5 else ""
+            warn(f"{b.develop} has changes that are in no patch branch and not on {b.integration}: {', '.join(strays[:5])}{more}. "
+                 f"The next rebuild would lose them. To put them in their place: docs/fork/guide.md, 'Move work out of develop'")
+
     def merged_by_hand(self) -> str | None:
         """Why develop must not be released as it is: upstream was merged into it without sync."""
         c, b = self.config, self.config.branches
@@ -1716,6 +1744,8 @@ def dispatch(args: argparse.Namespace) -> int:
         problem = bench.merged_by_hand()
         if problem:
             warn(problem)
+        else:
+            bench.warn_of_strays()
     return code
 
 
