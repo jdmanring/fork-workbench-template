@@ -991,10 +991,15 @@ class Workbench:
 
     def rollback(self, args: argparse.Namespace) -> int:
         name = self.config.branches.integration
-        current, mirror = self.require(name), self.require(self.config.branches.mirror)
+        current, mirror = self.require(name), self.config.branches.mirror
+        # A clone that only pulled integration has an old mirror, so look at every copy of upstream.
+        refs = (f"refs/heads/{mirror}", f"refs/remotes/{self.config.origin_remote}/{mirror}", self.config.upstream_ref)
+        copies = [commit for ref in refs if (commit := self.git.commit(ref))]
+        if not copies:
+            raise WorkbenchError(f"branch {mirror!r} does not exist here or on {self.config.origin_remote}")
         # `git fetch upstream` brings upstream's tags along, and upstream can name one LKG-*.
         # What a sync tags is never a commit of upstream.
-        tags = [(t, s) for t, s in self.known_good() if not self.git.is_ancestor(s, mirror)]
+        tags = [(t, s) for t, s in self.known_good() if not any(self.git.is_ancestor(s, copy) for copy in copies)]
         if args.list:
             for tag, sha in tags:
                 say(f"{tag}  {self.git.out('log', '-1', '--format=%h %cs %s', sha)}")
@@ -1008,7 +1013,7 @@ class Workbench:
         else:
             # Undo the newest sync, also when the fork has committed since: skip tags that hold the
             # same upstream commits. Then take the nearest in the history, as names and dates can mislead.
-            upstream = self.git.out("merge-base", current, mirror)
+            upstream = self.git.out("merge-base", current, *copies)
             earlier = [
                 (t, s) for t, s in tags
                 if self.git.is_ancestor(s, current) and not self.git.is_ancestor(upstream, s)
@@ -1024,7 +1029,7 @@ class Workbench:
         say(f"{name}: {self.git.out('log', '-1', '--format=%h %s', current)}")
         say(f"  to {tag}: {self.git.out('log', '-1', '--format=%h %s', target)}")
         say(f"  removes {plural(self.git.count(current, f'^{target}'), 'commit')}")
-        own = self.git.lines("log", "--reverse", "--no-merges", "--format=%h %s", current, f"^{target}", f"^{mirror}")
+        own = self.git.lines("log", "--reverse", "--no-merges", "--format=%h %s", current, *[f"^{c}" for c in (target, *copies)])
         if own:
             say("  among them these of the fork:\n    " + "\n    ".join(own))
         if not args.yes:

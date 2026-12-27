@@ -933,6 +933,19 @@ class CloneTest(ForkCase):
         self.assertNotIn("-- gate", output)
 
 
+class CloneRollbackTest(CloneTest):
+    def test_rollback_in_a_clone_that_only_pulled(self) -> None:
+        """The scheduled sync ran elsewhere, so the mirror here is older than integration."""
+        for number in "23":
+            self.upstream({"app.txt": f"{number}\n"}, f"upstream {number}")
+            self.ok("sync", "--push", cwd=self.other)
+        self.git("pull", "-q", "origin", "integration")
+        self.git("fetch", "-q", "--tags")
+        output = self.ok("rollback", "--yes")
+        self.assertEqual(self.show("integration:app.txt"), "2")
+        self.assertNotIn("of the fork", output)
+
+
 class CheckedTest(CloneTest):
     """The two CI jobs: one clone runs the gates, a second one repeats the merge and pushes."""
 
