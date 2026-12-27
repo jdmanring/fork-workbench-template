@@ -842,7 +842,9 @@ class Workbench:
         integration = self.find(self.config.branches.integration)
         if integration:
             foreign = git.count(commit, f"^{upstream}") - git.count(commit, f"^{upstream}", f"^{integration}")
-            if foreign:
+            if self.adds_nothing(integration, commit):
+                patch.problems.append(f"is in {self.config.branches.integration} too")
+            elif foreign:
                 patch.problems.append(f"contains {plural(foreign, 'commit')} of fork history")
         if patch.commits > settings.max_commits:
             patch.problems.append(f"more than {plural(settings.max_commits, 'commit')}")
@@ -863,16 +865,20 @@ class Workbench:
                 patch.problems.append(f"contains forbidden text: {', '.join(hits)}")
         return patch
 
+    def adds_nothing(self, target: str, commit: str) -> bool:
+        """Whether merging the commit would leave the content of the target as it is."""
+        tree, conflicts = self.git.merge_tree(target, commit)
+        return not conflicts and tree == self.git.out("rev-parse", f"{target}^{{tree}}")
+
     def in_develop(self, commit: str) -> str:
         develop = self.find(self.config.branches.develop)
         if develop is None:
             return "?"
-        tree, conflicts = self.git.merge_tree(develop, commit)
-        if not conflicts and tree == self.git.out("rev-parse", f"{develop}^{{tree}}"):
+        if self.adds_nothing(develop, commit):
             return "yes"
         if all(line.startswith("-") for line in self.git.lines("cherry", develop, commit)):
             return "yes"
-        return "differs" if conflicts else "no"
+        return "differs" if self.git.merge_tree(develop, commit)[1] else "no"
 
     def check(self, args: argparse.Namespace) -> int:
         found = self.patch_branches()

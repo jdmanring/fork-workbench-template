@@ -797,6 +797,29 @@ class CheckTest(PatchCase):
         self.git("switch", "-q", "integration")
         self.assertIn("shares no history with upstream", self.checked()["fix/orphan"]["problems"])
 
+    def test_a_patch_that_got_into_integration_is_reported(self) -> None:
+        """Merging develop into integration takes every patch along, and no rebuild can drop them then."""
+        self.patch("fix/picked", {"picked.txt": "x\n"})
+        self.patch("fix/other", {"other.txt": "x\n"})
+        self.git("switch", "-q", "develop")
+        self.git("cherry-pick", "upstream-mirror..fix/picked")
+        self.assertEqual(self.checked()["fix/picked"]["problems"], [])
+        self.git("switch", "-q", "integration")
+        self.git("merge", "-q", "develop")
+        found = self.checked()
+        self.assertEqual(found["fix/picked"]["problems"], ["is in integration too"])
+        self.assertEqual(found["fix/other"]["problems"], [])
+        # The way back that the guide describes.
+        self.git("revert", "--no-edit", "HEAD")
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.git("cherry-pick", "upstream-mirror..fix/picked")
+        self.assertEqual(self.checked()["fix/picked"]["problems"], [])
+        self.assertEqual(self.checked()["fix/picked"]["in_develop"], "yes")
+        self.git("switch", "-q", "integration")
+        self.git("merge", "-q", "--no-edit", "fix/other")
+        self.assertEqual(self.checked()["fix/other"]["problems"], ["is in integration too"])
+
     def test_in_develop(self) -> None:
         self.patch("fix/picked", {"picked.txt": "x\n"})
         self.patch("fix/missing", {"missing.txt": "x\n"})
