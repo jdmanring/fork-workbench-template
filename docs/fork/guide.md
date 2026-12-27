@@ -123,8 +123,11 @@ When the build is complete, `develop` can be replaced by it. This drops everythi
 
 ```bash
 git branch develop-before-rebuild develop
-git switch develop && git reset --keep candidate
+git switch develop
+git reset --keep "$(git commit-tree 'candidate^{tree}' -p develop -p candidate -m 'Rebuild develop')"
 ```
+
+That commit has the built tree and both parents, so `develop` still descends from the release. `release` merges from that point: a branch that the build dropped is gone from the next release, and no force-push is needed.
 
 From then on, change patches in their branches, and rebuild instead of cherry-picking.
 

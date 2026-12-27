@@ -940,6 +940,32 @@ class ReleaseTest(ForkCase):
         self.assertEqual(self.show("main:a.txt"), "hotfix")
 
 
+class RebuildTest(PatchCase):
+    """A release, then the rebuild that docs/fork/guide.md documents, then another release."""
+
+    def rebuild(self) -> None:
+        """Run the rebuild step exactly as the guide writes it."""
+        guide = (TOOL.parents[1] / "docs/fork/guide.md").read_text(encoding="utf-8")
+        block = guide.split("When the build is complete", 1)[1].split("```bash\n", 1)[1].split("```", 1)[0]
+        subprocess.run(block, shell=True, cwd=self.fork, env=self.env, check=True, capture_output=True)
+
+    def released(self) -> None:
+        self.patch("fix/a", {"a.txt": "a\n"})
+        self.patch("fix/b", {"b.txt": "b\n"})
+        self.git("switch", "-q", "develop")
+        self.ok("build")
+        self.git("merge", "-q", "--ff-only", "candidate")
+        self.ok("release", "--tag", "v1")
+        self.assertEqual(self.show("main:b.txt"), "b")
+
+    def test_a_patch_dropped_before_the_rebuild_is_not_released(self) -> None:
+        self.released()
+        self.git("branch", "-D", "fix/b")
+        self.ok("build")
+        self.rebuild()
+        self.ok("release", "--tag", "v2")
+        self.assertEqual(self.git("ls-tree", "--name-only", "main", "--", "b.txt"), "")
+
 class CloneTest(ForkCase):
     """A second clone, as CI or another machine has it."""
 
