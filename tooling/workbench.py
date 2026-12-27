@@ -48,7 +48,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, TextIO
 
 try:
     import fcntl
@@ -77,12 +77,18 @@ class StoppedForUser(WorkbenchError):
     """Work was left in place for the user to finish."""
 
 
-def say(message: str = "") -> None:
-    print(message, flush=True)
+def say(message: str = "", stream: TextIO | None = None) -> None:
+    out = stream or sys.stdout
+    try:
+        print(message, file=out, flush=True)
+    except BrokenPipeError:
+        # The reader has gone, as after '| head'. The work goes on, and so does that of the gates.
+        with open(os.devnull, "w") as nowhere:
+            os.dup2(nowhere.fileno(), out.fileno())
 
 
 def warn(message: str) -> None:
-    print(f"warning: {message}", file=sys.stderr, flush=True)
+    say(f"warning: {message}", sys.stderr)
 
 
 def plural(count: int, noun: str) -> str:
@@ -1788,7 +1794,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return dispatch(args)
     except WorkbenchError as error:
-        print(f"error: {error}", file=sys.stderr, flush=True)
+        say(f"error: {error}", sys.stderr)
         return 1
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr, flush=True)

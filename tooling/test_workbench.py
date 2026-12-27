@@ -1206,6 +1206,17 @@ class StrayTest(PatchCase):
         self.assertIn("develop has the same content", self.ok("build"))
 
 
+class PipeTest(ForkCase):
+    def test_output_that_is_cut_off_does_not_stop_the_work(self) -> None:
+        self.upstream({"u.txt": "x\n"})
+        read, write = os.pipe()
+        os.close(read)  # Like '| head' that has seen enough.
+        with os.fdopen(write, "w") as closed:
+            done = subprocess.run([sys.executable, str(TOOL), "sync"], cwd=self.fork, env=self.env, stdout=closed, stderr=subprocess.PIPE, text=True, check=False)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertEqual(self.show("integration:u.txt"), "x")
+
+
 class HotfixTest(PatchCase):
     def test_a_hotfix_becomes_a_patch_as_the_guide_says(self) -> None:
         self.git("branch", "-f", "main", "upstream-mirror")
