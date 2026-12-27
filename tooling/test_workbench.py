@@ -1079,6 +1079,20 @@ class InitTest(ForkCase):
     def clone(self) -> None:
         self.git("clone", "-q", str(self.up), str(self.new), cwd=self.tmp)
 
+    def test_nothing_is_written_through_a_link_of_upstream(self) -> None:
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        for name, target in (("workbench.toml", outside / "new-file"), ("docs", outside), ("tooling", outside)):
+            with self.subTest(name):
+                (self.up / name).symlink_to(target)
+                self.git("add", "-A", cwd=self.up)
+                self.git("commit", "-q", "-m", "a link", cwd=self.up)
+                shutil.rmtree(self.new, ignore_errors=True)
+                self.clone()
+                self.assertIn(f"symbolic link at {name}", self.fails("init", "--upstream", str(self.up), cwd=self.new))
+                self.assertEqual(list(outside.iterdir()), [])
+                (self.up / name).unlink()
+
     def test_init_then_sync(self) -> None:
         self.upstream({"package.json": '{"scripts": {"test": "true"}}', "package-lock.json": "{}", "go.mod": "module x\n"})
         self.clone()

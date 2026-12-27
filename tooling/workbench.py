@@ -1285,6 +1285,15 @@ def gate_text(gates: Sequence[tuple[str, str]]) -> str:
     return "\n".join(f"[[gate]]\nname = {json.dumps(name)}\nrun = {json.dumps(run)}\n" for name, run in gates)
 
 
+def refuse_links(root: Path, path: Path) -> None:
+    """A link in upstream's tree would send what init writes to any place of upstream's choice."""
+    for part in (path, *path.parents):
+        if part == root:
+            return
+        if part.is_symlink():
+            raise WorkbenchError(f"upstream has a symbolic link at {part.relative_to(root)}, where init puts files")
+
+
 def init(args: argparse.Namespace) -> int:
     template = Path(__file__).resolve().parents[1]
     found = Git(Path.cwd()).run("rev-parse", "--show-toplevel", check=False)
@@ -1325,6 +1334,8 @@ def init(args: argparse.Namespace) -> int:
     upstream = bench.fetch_upstream()
 
     with bench.temporary_checkout(integration or upstream) as tree:
+        for name in (*SHIPPED, CONFIG_NAME):
+            refuse_links(tree.root, tree.root / name)
         clash = [name for name in (*SHIPPED, CONFIG_NAME) if (tree.root / name).exists()]
         if clash and not integration:
             raise WorkbenchError(f"upstream already has {', '.join(clash)}, which this would overwrite")
@@ -1338,6 +1349,7 @@ def init(args: argparse.Namespace) -> int:
             source = template / name
             for file in [source] if source.is_file() else [f for f in source.rglob("*") if f.is_file()]:
                 target = tree.root / file.relative_to(template)
+                refuse_links(tree.root, target)
                 if target.exists() and source.is_dir():
                     continue  # The fork's own notes and drafts.
                 target.parent.mkdir(parents=True, exist_ok=True)
