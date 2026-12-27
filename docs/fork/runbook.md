@@ -20,7 +20,7 @@ What to do about each message of `python3 tooling/workbench.py`. Every failure e
 | `already waiting` | An earlier attempt was not finished. Use `--continue` or `--abort`. |
 | `has uncommitted work` | Commit in the worktree named. A hook of upstream that cannot run there can be skipped with `git commit --no-verify`; the gates still run. |
 | `has moved since` | The branch got new commits during the repair. Use `--abort` and start again. Git reuses the conflict resolutions it recorded. |
-| `is checked out in ... with changes that this would overwrite` | Commit or stash the changes in that checkout. If the message came at the end of a sync, `sync --continue` goes on from there. |
+| `is checked out in ... with changes that this would overwrite` | Commit, stash or move the changes in that checkout. Ignored files count too. If the message came at the end of a sync, `sync --continue` goes on from there. |
 | `that this clone lacks` | Someone else, or the scheduled sync, has published first. Run `git fetch origin`, then update your branch. |
 
 ## A push failed
