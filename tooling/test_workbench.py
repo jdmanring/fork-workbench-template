@@ -163,7 +163,7 @@ class SyncTest(ForkCase):
         (self.fork / "app.txt").write_text("unsaved work\n")
         before = self.sha("integration")
         self.upstream({"app.txt": "2\n"})
-        self.assertIn("Commit or stash", self.fails("sync"))
+        self.assertIn("Commit, stash or move", self.fails("sync"))
         self.assertEqual((self.fork / "app.txt").read_text(), "unsaved work\n")
         self.assertEqual(self.sha("integration"), before)
         self.git("checkout", "app.txt")
@@ -190,6 +190,24 @@ class SyncTest(ForkCase):
         self.upstream({"Workbench.toml": "y\n"})
         self.ok("sync")
         self.assertNotIn("Workbench.toml", self.git("ls-tree", "-r", "--name-only", "integration"))
+
+    def test_an_ignored_file_is_never_overwritten(self) -> None:
+        self.commit({".gitignore": "local.env\n"}, "ignore")
+        (self.fork / "local.env").write_text("mine\n")
+        before = self.sha("integration")
+        self.upstream({"local.env": "theirs\n"})
+        self.fails("sync")
+        self.assertEqual((self.fork / "local.env").read_text(), "mine\n")
+        self.assertEqual(self.sha("integration"), before)
+
+    def test_what_is_staged_stays_staged(self) -> None:
+        (self.fork / "keep.txt").write_text("staged\n")
+        self.git("add", "keep.txt")
+        (self.fork / "keep.txt").write_text("edited since\n")
+        self.upstream({"app.txt": "2\n"})
+        self.ok("sync")
+        self.assertEqual(self.show(":keep.txt"), "staged")
+        self.assertEqual((self.fork / "keep.txt").read_text(), "edited since\n")
 
     def test_unreachable_upstream_is_a_failure(self) -> None:
         self.git("remote", "set-url", "upstream", str(self.tmp / "gone"))

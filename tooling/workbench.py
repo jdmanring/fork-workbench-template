@@ -426,11 +426,14 @@ class Workbench:
             return
         if self.git.branch(branch) != old:
             raise WorkbenchError(f"{branch} moved while this command was running; run it again")
-        result = holder.run("reset", "--keep", new, check=False)
+        # Unlike 'reset --keep', this keeps what is staged, and never replaces an ignored file.
+        result = holder.run(
+            "switch", "--quiet", "--no-overwrite-ignore", "--no-track", "-C", branch, new, check=False, quiet_hooks=True,
+        )
         if result.returncode != 0:
             raise WorkbenchError(
                 f"{branch} is checked out in {holder.root} with changes that this would overwrite. "
-                f"Commit or stash them first.\n{result.stderr.strip()}"
+                f"Commit, stash or move them first.\n{result.stderr.strip()}"
             )
 
     @contextlib.contextmanager
@@ -1213,7 +1216,7 @@ def drop_case_variants(tree: Git, base: str, protected: Sequence[str]) -> None:
         folded = path.casefold()
         if any(folded == name or folded.startswith(f"{name}/") for name in names):
             say(f"Left out, because it differs from a protected path only in case: {path}")
-            tree.run("rm", "-f", "--quiet", "--", path)
+            tree.run("rm", "-f", "--quiet", "--", path, quiet_hooks=True)
 
 
 # ── Setup ───────────────────────────────────────────────────────────────────
