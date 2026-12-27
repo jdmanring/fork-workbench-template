@@ -49,6 +49,11 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+try:
+    import fcntl
+except ImportError:  # Windows. Two runs at once are not kept apart there.
+    fcntl = None
+
 VERSION = "0.1.0"
 # A fork under a new name renames directories. Files that upstream adds to the old one follow.
 FOLLOW_RENAMES = ("-c", "merge.directoryRenames=true")
@@ -467,6 +472,19 @@ class Workbench:
             yield Git(path)
         finally:
             self.drop_worktree(path)
+
+    @contextlib.contextmanager
+    def only_one(self, operation: str) -> Iterator[None]:
+        """Keep a second run away from the worktree of the first. The system drops the lock
+        when the process ends, however it ends, so none is ever left behind."""
+        self.cache.mkdir(parents=True, exist_ok=True)
+        with open(self.cache / f"{operation}.lock", "w") as lock:
+            if fcntl:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise WorkbenchError(f"another {operation} is running in this repository; wait for it or stop it") from None
+            yield
 
     # ── Gates ──
 
@@ -1589,13 +1607,16 @@ def dispatch(args: argparse.Namespace) -> int:
         case "gates":
             return bench.gates(args.revision, args.skip)
         case "sync":
-            return bench.sync(args)
+            with bench.only_one("sync"):
+                return bench.sync(args)
         case "check":
             return bench.check(args)
         case "build":
-            return bench.build(args)
+            with bench.only_one("build"):
+                return bench.build(args)
         case "release":
-            return bench.release(args)
+            with bench.only_one("release"):
+                return bench.release(args)
         case "rollback":
             return bench.rollback(args)
     raise AssertionError(args.command)

@@ -338,6 +338,14 @@ class SyncTest(ForkCase):
         self.assertEqual(self.sha("integration"), before)
         self.assert_no_leftovers()
 
+    def test_a_second_run_does_not_touch_the_first(self) -> None:
+        """The gate stands for another terminal: it runs while the sync is at work."""
+        second = f"cd '{self.fork}' && ! '{sys.executable}' '{TOOL}' sync --abort"
+        self.configure(f"[[gate]]\nname = \"second\"\nrun = \"\"\"{second}\"\"\"\n")
+        self.upstream({"app.txt": "2\n"})
+        self.assertIn("another sync is running", self.ok("sync"))
+        self.assert_no_leftovers()
+
     def test_an_abandoned_merge_cannot_be_continued(self) -> None:
         self.commit({"app.txt": "fork\n"}, "fork change")
         self.upstream({"app.txt": "2\n"})

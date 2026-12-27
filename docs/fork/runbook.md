@@ -18,6 +18,7 @@ What to do about each message of `python3 tooling/workbench.py`. Every failure e
 | `this merge deletes N of M files` | Inspect the worktree. Continue with `--continue --allow-deletions`, or drop it with `--abort`. |
 | `rewrote its history` | Compare with `git log --oneline --left-right upstream-mirror...upstream/main`. If the commits marked `<` are yours, someone committed to the mirror: move them to a patch branch. Otherwise ask upstream why, then use `--allow-rewrite`. |
 | `already waiting` | An earlier attempt was not finished. Use `--continue` or `--abort`. |
+| `another sync is running` | Also for `build` and `release`. Wait for the other run, or stop it. After a crash there is nothing to clean up. |
 | `has uncommitted work` | Commit in the worktree named. A hook of upstream that cannot run there can be skipped with `git commit --no-verify`; the gates still run. |
 | `has moved since` | The branch got new commits during the repair. Use `--abort` and start again. Git reuses the conflict resolutions it recorded. |
 | `is checked out in ... with changes that this would overwrite` | Commit, stash or move the changes in that checkout. Ignored files count too. If the message came at the end of a sync, `sync --continue` goes on from there. |
