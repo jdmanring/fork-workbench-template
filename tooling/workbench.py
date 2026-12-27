@@ -961,10 +961,25 @@ class Workbench:
                     elif state == "yes":
                         built = self.git.commit_tree(tree, built, commit)
         strays = [path for path in self.git.paths("diff", "--name-only", "-z", built, current) if path not in unknown]
-        if strays:
-            more = f" and {len(strays) - 5} more" if len(strays) > 5 else ""
-            warn(f"{b.develop} has changes that are in no patch branch and not on {b.integration}: {', '.join(strays[:5])}{more}. "
-                 f"The next rebuild would lose them. To put them in their place: docs/fork/guide.md, 'Move work out of develop'")
+        if not strays:
+            return
+        more = f" and {len(strays) - 5} more" if len(strays) > 5 else ""
+        belongs = (*self.config.protected, *SHIPPED, CONFIG_NAME)
+        own = set(self.git.paths("diff", "--name-only", "-z", built, current, "--", *belongs))
+        fork_only = [path for path in strays if path in own]
+        steps = []
+        for paths in (fork_only, [path for path in strays if path not in own]):
+            if not paths:
+                continue
+            take = f"git diff {b.integration} {b.develop} -- {shlex.join(paths)} | git apply --3way --index && git commit -m '<what it does>'"
+            if paths is fork_only:
+                steps.append(f"git switch {b.integration} && {take} && git switch {b.develop} && git merge --no-edit {b.integration}")
+            else:
+                steps.append(f"git switch -c fix/<name> {b.mirror} && {take} && git switch {b.develop}  # one such branch for each change")
+        listed = "\n".join(f"  {number}. {step}" for number, step in enumerate(steps, 1))
+        warn(f"{b.develop} has changes that are in no patch branch and not on {b.integration}: {', '.join(strays[:5])}{more}. "
+             f"The next rebuild would lose them. To put them in their place:\n{listed}\n"
+             f"For a change that only this fork wants, see docs/fork/guide.md, 'Move work out of develop'")
 
     def warn_of_unchecked_integration(self) -> None:
         """Upstream merged into integration with Git alone: no gate ran, and no file was protected."""

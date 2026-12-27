@@ -12,6 +12,7 @@ Every task in a fork that uses the workbench, and every setting. New here? Do th
 | Get what is new upstream | [Take new upstream commits](#take-new-upstream-commits), [Undo a sync](#undo-a-sync) |
 | Keep my patches working | [Keep patches applicable](#keep-patches-applicable), [Rebuild from the patches](#rebuild-from-the-patches) |
 | Get rid of a change | [Remove a patch from the fork](#remove-a-patch-from-the-fork), [Take a patch out of integration](#take-a-patch-out-of-integration) |
+| Give the users of a release a fix, now | [Hotfix](#hotfix) |
 | Publish | [Release](#release), [Give the fork its own identity](#give-the-fork-its-own-identity) |
 | Have it run by itself | [Scheduled sync on GitHub](#scheduled-sync-on-github) |
 | Look up a setting | [Settings](#settings), [Write good gates](#write-good-gates) |
@@ -343,7 +344,9 @@ This publishes nothing. If the release is to be published, add `--push`.
 git branch main upstream-mirror
 ```
 
-**A hotfix** goes to `main` without what else is waiting in `develop`:
+### Hotfix
+
+A fix for the users of a release goes to `main`, without what else is waiting in `develop`:
 
 ```bash
 git switch -c hotfix/thing main

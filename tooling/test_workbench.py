@@ -1246,6 +1246,21 @@ class StrayTest(PatchCase):
         self.commit({"app.txt": "both\n"}, "Merge integration")
         self.assertEqual(self.strays(), "")
 
+    def test_the_printed_steps_put_it_in_its_place(self) -> None:
+        self.configure(CONFIG.replace("protected = [", 'protected = ["own name.txt", ', 1))
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.commit({"own name.txt": "fork\n", "it's.txt": "x\n"}, "two jobs in one commit")
+        steps = re.findall(r"^  \d\. (.+)$", self.ok("status"), re.MULTILINE)
+        self.assertEqual(len(steps), 2)
+        for step in steps:
+            step = step.partition("  # ")[0].replace("<name>", "found").replace("<what it does>", "Say what it does")
+            done = subprocess.run(["bash", "-e", "-c", step], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+            self.assertEqual(done.returncode, 0, step + done.stdout + done.stderr)
+        self.assertNotIn("warning:", self.ok("status"))
+        self.assertEqual(self.git("diff", "--name-only", "upstream-mirror", "fix/found"), "it's.txt")
+        self.assertEqual(self.show("integration:own name.txt"), "fork")
+
     def test_the_guide_puts_it_in_its_place(self) -> None:
         self.commit({"app.txt": "better\n", "fork.txt": "x\n"}, "two jobs in one commit")
         guide = (TOOL.parents[1] / "docs/fork/guide.md").read_text(encoding="utf-8")
@@ -1440,7 +1455,7 @@ class HotfixTest(PatchCase):
         self.git("push", "-q", "origin", "main")
         self.commit({"waiting.txt": "x\n"}, "not released yet")
         guide = (TOOL.parents[1] / "docs/fork/guide.md").read_text(encoding="utf-8")
-        blocks = guide[guide.index("**A hotfix**"):].split("```bash\n")[1:3]
+        blocks = guide[guide.index("### Hotfix"):].split("```bash\n")[1:3]
         recipe = "".join(block.split("```")[0] for block in blocks)
         recipe = recipe.replace("python3 tooling/workbench.py", f"'{sys.executable}' '{TOOL}'")
         recipe = recipe.replace("# edit, 'git add' new files, then", "echo x > hot.txt; git add hot.txt")
