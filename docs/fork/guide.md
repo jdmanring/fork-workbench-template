@@ -239,6 +239,7 @@ The next sync merges the same upstream commits again. Add a gate that catches th
 | `run` | required | A shell command, run at the top of a clean checkout |
 | `blocking` | `true` | `false` reports a failure without stopping |
 | `timeout` | 3600 | Seconds until the command and everything it started is stopped |
+| `fork_only` | `false` | `true` for a gate that upstream itself cannot pass, such as one for the fork's name. `check --ready` leaves it out, and a sync does not compare it with upstream |
 
 ### Write good gates
 

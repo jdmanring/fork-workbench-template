@@ -304,6 +304,13 @@ class SyncTest(ForkCase):
         self.assertNotIn("marker", self.git("ls-tree", "--name-only", "integration"))
         self.assertNotIn("marker", self.git("ls-tree", "--name-only", "upstream-mirror"))
 
+    def test_a_failure_of_a_gate_for_the_fork_alone_is_not_blamed_on_upstream(self) -> None:
+        self.configure(CONFIG + '[[gate]]\nname = "name"\nrun = "! git grep oldname -- app.txt"\nfork_only = true\n')
+        self.upstream({"app.txt": "oldname\n"})
+        output = self.fails("sync")
+        self.assertIn("RESULT: name checks what only the fork has", output)
+        self.assertNotIn("unmodified upstream", output)
+
     def test_what_a_failed_gate_leaves_behind_does_not_block_the_repair(self) -> None:
         self.configure(CONFIG.replace("test ! -e broken-test", "test ! -e broken-test || { echo x | tee -a keep.txt > gate.log; exit 1; }"))
         self.upstream({"broken-test": "x\n"})
@@ -697,7 +704,7 @@ class ConfigTest(ForkCase):
 
     def test_missing_config(self) -> None:
         (self.fork / "workbench.toml").unlink()
-        self.assertIn("workbench.toml not found", self.fails("status"))
+        self.assertRegex(self.fails("status"), "workbench.toml not found.*git switch develop")
 
     def test_outside_a_repository(self) -> None:
         self.assertIn("not inside a Git working tree", self.fails("status", cwd=self.tmp))
@@ -904,6 +911,17 @@ class ReadyTest(PatchCase):
         self.upstream({"b.txt": "x\n"})
         self.assertIn("gate test fails", self.fails("check", "--ready", "fix/a"))
 
+
+    def test_a_gate_for_the_fork_alone_is_not_run_on_upstream(self) -> None:
+        name_gate = '[[gate]]\nname = "name"\nrun = "grep fork README.md"\nfork_only = true\n'
+        self.configure(CONFIG + name_gate)
+        self.patch("fix/a", {"a.txt": "x\n"})
+        self.write_drafts()
+        output = self.ok("check", "--ready", "fix/a")
+        self.assertIn("gate test: passed", output)
+        self.assertNotIn("gate name: grep", output)
+        self.configure(name_gate)
+        self.assertIn("every gate is fork_only", self.fails("check", "--ready", "fix/a"))
 
 class BuildTest(PatchCase):
     def test_builds_from_integration_and_every_patch(self) -> None:

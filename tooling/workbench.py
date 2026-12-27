@@ -96,6 +96,7 @@ class Gate:
     run: str
     blocking: bool = True
     timeout: float = 3600
+    fork_only: bool = False  # Checks what upstream does not have, such as the fork's name.
 
 
 @dataclass(frozen=True)
@@ -379,7 +380,10 @@ class Workbench:
         refuse_shallow(Git(root))
         path = root / CONFIG_NAME
         if not path.is_file():
-            raise WorkbenchError(f"{path} not found")
+            raise WorkbenchError(
+                f"{path} not found. The workbench is on integration and develop, not on a patch branch: "
+                f"git switch develop. A fork without these branches needs 'init' first."
+            )
         config = parse_config(path.read_text(encoding="utf-8"))
         if root.match(f"fork-workbench/*/{operation}"):
             # Called from the worktree of the waiting merge, which this command deletes at the end.
@@ -718,8 +722,13 @@ class Workbench:
 
     def explain_failure(self, gate: str, target: str, skip: Sequence[str]) -> None:
         """Run the failing gate on unmodified upstream, to say whose failure it is."""
+        fork_only = [g.name for g in self.config.gates if g.fork_only]
+        if gate in fork_only:
+            say(f"RESULT: {gate} checks what only the fork has, so it is not compared with upstream. "
+                "The update brought something that it rejects; its output above shows what to change.")
+            return
         say(f"Running the gates on unmodified upstream {self.git.short(target)} for comparison")
-        report = self.run_gates(target, skip, stop_after=gate)
+        report = self.run_gates(target, [*skip, *fork_only], stop_after=gate)
         if report.failed == gate:
             say(f"RESULT: {gate} also fails on unmodified upstream, so upstream or the setup of this machine has a problem. "
                 "Compare the two outputs: a failure that only the first one has comes from the fork.")
@@ -872,6 +881,8 @@ class Workbench:
             raise WorkbenchError(f"not a patch branch: {', '.join(unknown)}")
         if args.ready:
             self.check_gate_names([])
+            if all(gate.fork_only for gate in self.config.gates):
+                raise WorkbenchError("every gate is fork_only, so nothing would be checked on upstream plus the patch")
         upstream = self.fetch_upstream()
         with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:  # Read-only, so safe side by side.
             patches = list(pool.map(lambda name: self.inspect(name, found[name], upstream), args.branch or found))
@@ -908,7 +919,7 @@ class Workbench:
             else:
                 tree.run("checkout", "--quiet", "--detach", patch.commit, quiet_hooks=True)
             merged = tree.out("rev-parse", "HEAD")
-        report = self.run_gates(merged)
+        report = self.run_gates(merged, [gate.name for gate in self.config.gates if gate.fork_only])
         if report.failed:
             patch.problems.append(f"gate {report.failed} fails on upstream plus this branch")
 
