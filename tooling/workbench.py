@@ -613,7 +613,12 @@ class Workbench:
         if args.push:
             self.require_current(c.branches.integration)
         if args.resume:
-            return self.finish_sync(staged, integration, staged.resume(integration), args)
+            target = staged.resume(integration)
+            changed = self.changes_to_protected(integration, staged.branch)
+            if changed:
+                # Either the repair needed it, or a crash came before the fork's version was put back.
+                warn(f"this merge changes protected files of the fork: {', '.join(changed)}")
+            return self.finish_sync(staged, integration, target, args)
 
         staged.require_unused()
         target = self.resolve_upstream(args.to)
@@ -647,7 +652,8 @@ class Workbench:
 
         count = self.git.count(target, f"^{integration}")
         say(f"Merging {plural(count, 'upstream commit')} up to {self.git.short(target)}")
-        dropped = self.upstream_changes_to_protected(integration, target)
+        base = self.git.run("merge-base", integration, target, check=False).stdout.split()
+        dropped = self.changes_to_protected(base[0], target) if base else []
         if dropped:
             say(f"Keeping the fork's version of protected files that upstream changed: {', '.join(dropped)}")
         subject = f"Merge upstream {self.git.short(target)} into {c.branches.integration}"
@@ -656,13 +662,10 @@ class Workbench:
             raise WorkbenchError(staged.conflict_help(conflicts))
         return self.finish_sync(staged, integration, target, args)
 
-    def upstream_changes_to_protected(self, integration: str, target: str) -> list[str]:
-        base = self.git.run("merge-base", integration, target, check=False)
-        if base.returncode != 0 or not self.config.protected:
-            return []
-        return self.git.paths(
-            "diff", "--name-only", "-z", base.stdout.split()[0], target, "--", *self.config.protected
-        )
+    def changes_to_protected(self, old: str, new: str) -> list[str]:
+        if not self.config.protected:
+            return []  # Without a path, 'git diff' would name every file.
+        return self.git.paths("diff", "--name-only", "-z", old, new, "--", *self.config.protected)
 
     def finish_sync(self, staged: "Staged", integration: str, target: str, args: argparse.Namespace) -> int:
         c = self.config
@@ -1189,6 +1192,9 @@ class Staged:
             say(f"No {self.operation} is in progress.")
             return 0
         last = self.git.short(self.branch)
+        head = self.tree.commit("HEAD") if self.path.is_dir() else None
+        if head and self.git.commit(head) and not self.git.is_ancestor(head, self.branch):
+            last += f", and {self.git.short(head)}, which was on no branch"
         self.remove()
         say(f"Dropped the waiting {self.operation}, last commit {last}. {self.target} was not touched.")
         return 0

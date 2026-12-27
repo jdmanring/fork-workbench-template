@@ -338,6 +338,24 @@ class SyncTest(ForkCase):
         self.assertEqual(self.sha("integration"), before)
         self.assert_no_leftovers()
 
+    def test_abort_names_a_commit_that_is_on_no_branch(self) -> None:
+        self.upstream({"broken-test": "x\n"})
+        self.fails("sync")
+        self.git("checkout", "-q", "--detach", cwd=self.staged())
+        repair = self.commit({"broken-test": None}, "repair in the wrong place", self.staged())
+        self.assertIn(self.git("rev-parse", "--short", repair), self.ok("sync", "--abort"))
+        self.assert_no_leftovers()
+
+    def test_a_repair_that_changes_a_protected_file_is_named(self) -> None:
+        """After a crash between the merge and the restore, the user commits upstream's version."""
+        self.commit({"app.txt": "fork\n"}, "fork change")
+        self.upstream({"app.txt": "2\n", "README.md": "upstream again\n"})
+        self.fails("sync")
+        self.git("checkout", "-q", "upstream/main", "--", "README.md", cwd=self.staged())
+        self.commit({"app.txt": "both\n"}, "resolve", self.staged())
+        output = self.ok("sync", "--continue")
+        self.assertRegex(output, "protected files .* README.md")
+
     def test_a_second_run_does_not_touch_the_first(self) -> None:
         """The gate stands for another terminal: it runs while the sync is at work."""
         second = f"cd '{self.fork}' && ! '{sys.executable}' '{TOOL}' sync --abort"
