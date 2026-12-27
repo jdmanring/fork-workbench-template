@@ -69,9 +69,9 @@ class ForkCase(unittest.TestCase):
 
     # ── Helpers ──
 
-    def git(self, *args: str, cwd: Path | None = None, check: bool = True) -> str:
+    def git(self, *args: str, cwd: Path | None = None, check: bool = True, env: dict[str, str] | None = None) -> str:
         result = subprocess.run(
-            ["git", *args], cwd=cwd or self.fork, env=self.env, capture_output=True, text=True, check=False
+            ["git", *args], cwd=cwd or self.fork, env=env or self.env, capture_output=True, text=True, check=False
         )
         if check and result.returncode:
             raise AssertionError(f"git {args}: {result.stderr}")
@@ -93,6 +93,22 @@ class ForkCase(unittest.TestCase):
 
     def upstream(self, files: dict[str, str | None], message: str = "upstream change") -> str:
         return self.commit(files, message, self.up)
+
+    def upstream_index(self, files: dict[str, str], message: str = "upstream change") -> str:
+        """Commit files to upstream through a temporary index, without a checkout. A file system
+        that ignores case cannot hold two paths that differ only in case, and git can."""
+        index = {**self.env, "GIT_INDEX_FILE": str(self.tmp / "upstream-index")}
+        self.git("read-tree", "HEAD", cwd=self.up, env=index)
+        for name, text in files.items():
+            blob = subprocess.run(
+                ["git", "hash-object", "-w", "--stdin"], cwd=self.up, env=self.env,
+                input=text, capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            self.git("update-index", "--add", "--cacheinfo", f"100644,{blob},{name}", cwd=self.up, env=index)
+        tree = self.git("write-tree", cwd=self.up, env=index)
+        commit = self.git("commit-tree", tree, "-p", "HEAD", "-m", message, cwd=self.up)
+        self.git("update-ref", "HEAD", commit, cwd=self.up)
+        return commit
 
     def configure(self, text: str) -> None:
         self.commit({"workbench.toml": textwrap.dedent(text)}, "configure")
@@ -181,13 +197,13 @@ class SyncTest(ForkCase):
             "Fork/own.txt": "the fork's own choice\n",
             "workbench.toml": CONFIG.replace('"fork/"', '"fork/", "workbench.toml"'),
         }, "own")
-        self.upstream({"Workbench.toml": "x\n", "FORK/notes.txt": "x\n", "readme.MD/x": "x\n", "Forklift.txt": "x\n"})
+        self.upstream_index({"Workbench.toml": "x\n", "FORK/notes.txt": "x\n", "readme.MD/x": "x\n", "Forklift.txt": "x\n"})
         self.assertIn("Workbench.toml", self.ok("sync"))
         self.assertEqual(
             self.git("ls-tree", "-r", "--name-only", "integration").splitlines(),
             ["Fork/own.txt", "Forklift.txt", "README.md", "app.txt", "fork/notes.txt", "keep.txt", "workbench.toml"],
         )
-        self.upstream({"Workbench.toml": "y\n"})
+        self.upstream_index({"Workbench.toml": "y\n"})
         self.ok("sync")
         self.assertNotIn("Workbench.toml", self.git("ls-tree", "-r", "--name-only", "integration"))
 

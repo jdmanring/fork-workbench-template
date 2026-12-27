@@ -1216,7 +1216,12 @@ def drop_case_variants(tree: Git, base: str, protected: Sequence[str]) -> None:
         folded = path.casefold()
         if any(folded == name or folded.startswith(f"{name}/") for name in names):
             say(f"Left out, because it differs from a protected path only in case: {path}")
-            tree.run("rm", "-f", "--quiet", "--", path, quiet_hooks=True)
+            # 'git rm' would also unlink the worktree path, which on a file system that ignores
+            # case is the protected file itself. The index alone decides what the commit holds.
+            tree.run("update-index", "--force-remove", "--", path)
+            file = tree.root / path
+            if file.is_file():
+                file.unlink()
 
 
 # ── Setup ───────────────────────────────────────────────────────────────────
