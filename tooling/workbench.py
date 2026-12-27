@@ -799,9 +799,12 @@ class Workbench:
         names = [*settings.order, *sorted(set(found) - set(settings.order))]
         return {name: found[name] for name in names}
 
+    def draft_path(self, kind: str, branch: str) -> str:
+        return f"{self.config.patches.drafts}/{kind}-drafts/{branch.replace('/', '-')}.md"
+
     def draft(self, kind: str, branch: str) -> str | None:
         """The text of a draft, from the checkout or else from develop."""
-        path = f"{self.config.patches.drafts}/{kind}-drafts/{branch.replace('/', '-')}.md"
+        path = self.draft_path(kind, branch)
         file = self.git.root / path
         if file.is_file():
             return file.read_text(encoding="utf-8", errors="replace")
@@ -990,9 +993,11 @@ class Workbench:
         if patch.state in ("landed", "empty"):
             return
         if not self.draft("issue", patch.branch):
-            patch.problems.append("no issue draft")
+            patch.problems.append(f"no issue draft {self.draft_path('issue', patch.branch)}")
         text = self.draft("pr", patch.branch)
-        patch.problems += draft_problems(text, self.config.patches.pr_sections) if text else ["no PR draft"]
+        patch.problems += draft_problems(text, self.config.patches.pr_sections) if text else [
+            f"no PR draft {self.draft_path('pr', patch.branch)}"
+        ]
         if patch.state == "conflicts":
             return
         say(f"Running the gates on upstream plus {patch.branch}")

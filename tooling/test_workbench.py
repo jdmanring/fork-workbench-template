@@ -922,7 +922,7 @@ class ReadyTest(PatchCase):
 
     def test_missing_drafts(self) -> None:
         self.patch("fix/a", {"a.txt": "x\n"})
-        self.assertIn("no issue draft; no PR draft", self.fails("check", "--ready"))
+        self.assertRegex(self.fails("check", "--ready"), r"no issue draft docs/fork/upstream/issue-drafts/\w+-[\w-]+\.md; no PR draft docs/fork/upstream/pr-drafts/\w+-[\w-]+\.md")
         self.ok("check")
 
     def test_drafts_are_found_on_develop(self) -> None:

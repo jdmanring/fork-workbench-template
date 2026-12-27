@@ -198,6 +198,7 @@ If the sync is already published or merged into `develop`, see [A bad sync was p
 | Finding | What to do |
 |---|---|
 | `conflicts` | `git rebase upstream/main fix/thing`, then `git switch develop` |
+| `no issue draft ...`, `no PR draft ...` | Only with `--ready`. Write the file named, or rename yours to that |
 | `landed` | Read the note. If it says that the branch can go, delete it and its drafts |
 | `took it and then reverted it` | Read upstream's reason for the revert before you file it again |
 | `N of M commits already upstream` | The same rebase drops them |
