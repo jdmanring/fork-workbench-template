@@ -1032,7 +1032,12 @@ class Workbench:
         self.git.run("check-ref-format", f"refs/tags/{tag}")
         if self.git.commit(f"refs/tags/{tag}"):
             raise WorkbenchError(f"tag {tag} already exists; choose another one with --tag")
-        base = self.require(b.release)
+        base = self.local(b.release)
+        if base is None:
+            raise WorkbenchError(
+                f"branch {b.release!r} does not exist here or on {self.config.origin_remote}. "
+                f"Before the first release, create it: git branch {b.release} {b.mirror}"
+            )
         if args.push:
             self.require_current(b.release)
         if args.resume:

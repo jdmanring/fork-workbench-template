@@ -138,6 +138,8 @@ workbench release --push              # tag vYYYY.MM.DD
 workbench release --tag v1.4 --push
 ```
 
+The branch MUST exist. If upstream's default branch has another name, create it before the first release: `git branch main upstream-mirror`.
+
 The gates run on the merge result, not on `develop`, because a hotfix on `main` can break it. No gate can be skipped.
 
 For a hotfix, branch from `main`, merge it there, and cherry-pick it to `develop`.

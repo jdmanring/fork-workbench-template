@@ -1007,6 +1007,16 @@ class RenamedForkTest(PatchCase):
 
 
 class ReleaseTest(ForkCase):
+    def test_the_first_release_says_how_to_make_the_branch(self) -> None:
+        self.git("switch", "-q", "integration")
+        self.git("branch", "-q", "-D", "main")
+        self.commit({"feature.txt": "x\n"}, "feature")
+        self.git("branch", "-f", "develop")
+        self.assertIn("git branch main upstream-mirror", self.fails("release", "--tag", "v1"))
+        self.git("branch", "main", "upstream-mirror")
+        self.ok("release", "--tag", "v1")
+        self.assertEqual(self.show("main:feature.txt"), "x")
+
     def test_release(self) -> None:
         self.git("switch", "-q", "develop")
         self.commit({"feature.txt": "x\n"}, "feature")
