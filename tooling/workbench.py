@@ -621,14 +621,22 @@ class Workbench:
             # GitHub hands out commits of every fork under the address of the original project.
             raise WorkbenchError(f"{args.to} is not part of {c.upstream_remote}/{c.upstream_branch}")
         mirror = self.local(c.branches.mirror)
-        # With --to, the mirror may already be past the target. It stays where it is then.
-        if mirror is None or not self.git.is_ancestor(target, mirror):
-            if mirror and not self.git.is_ancestor(mirror, target) and not args.allow_rewrite:
+        # With --to, the mirror may already be past the target. It stays where it is then, as long
+        # as upstream has everything on it.
+        ahead = mirror is not None and self.git.is_ancestor(target, mirror)
+        known = [target, f"--remotes={c.upstream_remote}"] if ahead else [target]
+        extra = self.git.lines("log", "--format=%h %s", mirror, "--not", *known) if mirror else []
+        if mirror and extra:
+            listed = "".join(f"\n  {line}" for line in extra[:5]) + ("\n  ..." if len(extra) > 5 else "")
+            text = (f"{c.branches.mirror} ({self.git.short(mirror)}) has {plural(len(extra), 'commit')} "
+                    f"that upstream {self.git.short(target)} does not have:{listed}")
+            if not args.allow_rewrite:
                 raise WorkbenchError(
-                    f"{c.branches.mirror} ({self.git.short(mirror)}) is not part of the history of "
-                    f"{self.git.short(target)}. Either upstream rewrote its history or something was "
-                    f"committed to {c.branches.mirror}. Compare the two, then use --allow-rewrite to accept."
+                    f"{text}\nEither upstream rewrote its history or something was committed to "
+                    f"{c.branches.mirror}. Compare the two, then use --allow-rewrite to drop them."
                 )
+            say(f"--allow-rewrite moves the mirror back. {text}")
+        if extra or not ahead:
             self.move_branch(c.branches.mirror, target, mirror)
         if self.git.is_ancestor(target, integration):
             say(f"{c.branches.integration} already contains upstream {self.git.short(target)}.")

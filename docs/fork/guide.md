@@ -90,7 +90,7 @@ workbench sync --abort       # or drops the attempt
 | `--checked TREE` | With `--to`, both as full hashes: do not run the gates, but require that the merge gives this Git tree. For the scheduled workflow |
 | `--no-compare` | Do not rerun a failing gate on plain upstream |
 | `--allow-deletions` | Accept a merge that deletes more files than the settings allow |
-| `--allow-rewrite` | Accept that upstream rewrote its history |
+| `--allow-rewrite` | Accept that upstream rewrote its history, or drop commits that someone made on `upstream-mirror` |
 
 ## Keep patches applicable
 

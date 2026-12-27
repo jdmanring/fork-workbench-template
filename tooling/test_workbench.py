@@ -402,6 +402,17 @@ class SyncTest(ForkCase):
         self.assertIn("rewrote its history", self.fails("sync"))
         self.assertEqual(self.sha("upstream-mirror"), before)
 
+    def test_a_commit_on_the_mirror_is_not_published(self) -> None:
+        clean = self.sha("upstream-mirror")
+        self.git("switch", "-q", "upstream-mirror")
+        self.commit({"mine.txt": "x\n"}, "made on the wrong branch")
+        self.git("switch", "-q", "integration")
+        stray = self.git("rev-parse", "--short", "upstream-mirror")
+        self.assertIn("made on the wrong branch", self.fails("sync", "--push"))
+        self.assertEqual(self.git("for-each-ref", cwd=self.origin), "")
+        self.assertIn(stray, self.ok("sync", "--push", "--allow-rewrite"))
+        self.assertEqual(self.sha("upstream-mirror"), clean)
+
     def test_mass_deletion_needs_consent(self) -> None:
         self.upstream({f"f{i}": f"{i}\n" for i in range(20)})
         self.ok("sync")
