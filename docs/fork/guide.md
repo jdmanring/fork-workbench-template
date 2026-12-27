@@ -135,6 +135,8 @@ python3 tooling/workbench.py check
 git push origin develop
 ```
 
+NEVER use `git merge upstream/main` or `git pull upstream` instead. That skips the gates and the protection of the fork's own files, and `release` refuses the result.
+
 `sync` prepares the merge in a worktree under `~/.cache/fork-workbench/` and runs the gates there. It moves `integration` only when all blocking gates pass, and then tags it `LKG-<date>-<time>` in UTC.
 
 If it stops at a conflict or a failed gate, the output has the steps: repair and commit in the folder that it names, come back, and then:

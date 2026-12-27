@@ -4,9 +4,9 @@ Every message of `python3 tooling/workbench.py` that starts with `error:` or `wa
 
 1. Read the last lines of the output. If they are numbered steps, do them as they are.
 2. If not, find the message below.
-3. If the message starts with `git ... failed`, Git itself refused. Its own words follow, and [Git refused](#git-refused) has the common ones.
+3. If it starts with `git ... failed`, Git itself refused. Its own words follow, and [Git refused](#git-refused) has the common ones.
 
-A command that stopped has exit status 1. It has not moved `integration`, `develop` or `main`, unless the table says so. In the tables, `sync` is short for `python3 tooling/workbench.py sync`, and the same for the other commands.
+A command that stopped has exit status 1. It has not moved `integration`, `develop` or `main`, unless the table says so. While a merge waits for you, it is in a folder of its own, the **waiting folder**, which the output names. In the tables, `sync` is short for `python3 tooling/workbench.py sync`, and the same for the other commands.
 
 ## Before anything ran
 
@@ -31,10 +31,10 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 |---|---|
 | `N files in conflict` | Do the numbered steps. In each file, keep what is right from both sides and delete the lines that start with `<<<<<<<`, `=======` and `>>>>>>>` |
 | `gate ... failed` | Do the numbered steps. The `RESULT` line above them says whose failure it is, see the next four rows |
-| `RESULT: ... also fails on unmodified upstream` | First rule out this machine: a missing package or tool fails on both sides too. Compare the two outputs, as a failure of the fork can hide among the others. If upstream is the cause, report it there. To go on meanwhile, commit a small fix in the worktree and use `--continue`, or `--abort` and use `sync --to <last good commit>`. |
-| `RESULT: ... in the fork's own changes` | An upstream change broke the fork's code. Fix it in the worktree and use `--continue`. |
-| `upstream alone already fails at Y` | Fix or relax gate Y first. |
-| `checks what only the fork has` | The update brought back something that a gate of the fork rejects, such as upstream's name or address. Change the lines shown above the message in the worktree, commit, and use `--continue`. |
+| `RESULT: ... also fails on unmodified upstream` | First rule out this machine: a missing package or tool fails on both sides too. Compare the two outputs, as a failure of the fork can hide among the others. If upstream is the cause, report it there. To go on meanwhile, commit a small fix in the waiting folder and use `--continue`, or `--abort` and use `sync --to <last good commit>`. |
+| `RESULT: ... in the fork's own changes` | An upstream change broke the fork's code. Fix it in the waiting folder and use `--continue`. |
+| `RESULT: upstream alone already fails at ...` | That gate is wrong for this project, or a tool is missing. Correct it first, see "The gate itself is wrong" below |
+| `checks what only the fork has` | The update brought back something that a gate of the fork rejects, such as upstream's name or address. Change the lines shown above the message in the waiting folder, commit, and use `--continue`. |
 | The gate itself is wrong | `sync --abort`, correct `workbench.toml` on `integration`, commit, and start again. A repair in the waiting folder does not change the gates |
 | `candidate was not touched` | A build failed. The `RESULT` line names the patch that causes it. Repair it in its own branch, and build again |
 | `conflicts in ... Resolve and commit in` | From `build --resolve`. Resolve and commit in the folder named, then run `build` again |
@@ -42,11 +42,12 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 | `changed tracked files` | The gate edits files, usually a lockfile. Use a command that only verifies. |
 | `made or checked out another commit` | The gate ran `git commit` or `git checkout`. Remove that from the command. |
 | `no result within N s` | The gate hung, or needs a higher `timeout`. |
-| `this merge deletes N of M files` | Inspect the worktree. Continue with `--continue --allow-deletions`, or drop it with `--abort`. |
+| `develop has taken commits of upstream without sync` | Somebody ran `git merge` or `git pull` with an upstream branch. Do the numbered steps. Then look at `git diff integration develop -- <each protected file>`, and restore what upstream changed there: `git checkout integration -- <file>`, and commit |
+| `this merge deletes N of M files` | Look at the waiting folder. Continue with `--continue --allow-deletions`, or drop it with `--abort`. |
 | `rewrote its history` | Compare with `git log --oneline --left-right upstream-mirror...upstream/main`. If the commits marked `<` are yours, someone committed to the mirror: move them to a patch branch. Otherwise ask upstream why, then use `--allow-rewrite`. |
 | `has commits that 'build' did not make` | Someone worked on `candidate`. Rename that branch, move the commits to patch branches, and build again. |
 | `this merge changes protected files` | If the repair did not need that, restore them before you publish: on `integration`, `git checkout integration@{1} -- <file>`, then commit. |
-| `has uncommitted work` | Commit in the worktree named. A hook of upstream that cannot run there can be skipped with `git commit --no-verify`; the gates still run. |
+| `has uncommitted work` | Commit in the folder named. A hook of upstream that cannot run there can be skipped with `git commit --no-verify`; the gates still run. |
 | `is no longer on ...`, or `is not on ...; check that branch out there` | Somebody switched branches in the waiting folder. Go there and run `git switch workbench/sync`, or `workbench/release`. If commits were made on the other branch, `git merge` it |
 | `does not hold a merge` | The merge in the waiting folder was undone. Use `--abort` and start again |
 | `got another commit while the gates ran` | The new commit was not tested. Use `--continue`, which tests it |

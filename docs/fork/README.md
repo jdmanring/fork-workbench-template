@@ -1,39 +1,33 @@
 # Fork management
 
-This project is a fork. This page says how to work in it, for people and for AI agents. Upstream does not have this directory, and a sync never changes it.
+This project is a fork of another project, which is called **upstream**. This page says how to work in the fork, for people and for AI agents. Read it before you create a branch, commit, merge or release.
+
+## Find your task
+
+| You were asked to | Do this. NEVER improvise it with other Git commands |
+|---|---|
+| Fix a bug, add a feature, change the code | [Make a patch](guide.md#make-a-patch) |
+| Change the fork's own name, README, settings or this directory, or correct a typo there | [Do fork-only work](guide.md#do-fork-only-work) |
+| Bring in what is new upstream, update, merge upstream | [Take new upstream commits](guide.md#take-new-upstream-commits) |
+| Take out, drop or undo one of our changes | [Remove a patch from the fork](guide.md#remove-a-patch-from-the-fork) |
+| Undo an update from upstream | [Undo a sync](guide.md#undo-a-sync) |
+| Release, publish | [Release](guide.md#release) |
+| Send a change to upstream | [Filing guide](filing-guide.md) |
+| Deal with an error or a warning | [Runbook](runbook.md) |
+| See where things stand | `python3 tooling/workbench.py status`, which changes nothing |
 
 ## Rules
 
-1. Run `git branch --show-current` before you commit, and put the change where it belongs:
+1. **Two kinds of change.** If upstream could want it, it is a **patch**, on a branch from `upstream-mirror`. If only this fork wants it, it is **fork-only work**, on a branch from `integration`. If in doubt, it is a patch.
+2. **One direction.** Upstream comes in through `sync` alone. Then `integration` is merged into `develop`, and `release` merges `develop` into `main`. NEVER run `git merge` or `git pull` with an upstream branch. NEVER merge `develop` into `integration`, or either one into a patch branch.
+3. **Hands off.** NEVER commit to `upstream-mirror`, `candidate`, `workbench/*` or `main`. The script moves them. The one exception is a [hotfix](guide.md#release) on `main`.
+4. **Where you stand.** A patch branch has neither the script nor these pages, because upstream does not have them. Run `git switch develop` to use the script. To read a page from any branch: `git show develop:docs/fork/guide.md`.
+5. **Finished means exit status 0 and no `warning:`.** If the last lines of the output are numbered steps, do them as they are. Otherwise search the [runbook](runbook.md) for the message.
+6. **Gates.** A gate is a test that must pass before a branch moves. NEVER weaken or skip one to get past it. Repair the cause.
 
-   | The change | Start from | Then |
-   |---|---|---|
-   | Upstream could want it (a **patch**). If in doubt, it is one | `git switch -c fix/thing upstream-mirror` | [Make a patch](guide.md#make-a-patch) |
-   | Only this fork wants it: its name, settings, this directory | `git switch -c fork/thing integration` | [Do fork-only work](guide.md#do-fork-only-work) |
+An AI agent MUST NOT do these unless a person asked for that very step: open an issue or pull request upstream, push, release, roll back, force a push, or use `--allow-rewrite`, `--allow-deletions` or `--skip`.
 
-   To correct something, start again from the same place: a typo in the fork's own README is fork-only work, also if you see it on `develop`.
-
-2. NEVER commit to `upstream-mirror`, `candidate`, `workbench/*` or `main`. The script moves them. The one exception is a [hotfix](guide.md#release) on `main`.
-3. Merge in one direction only: `integration` into `develop`, and `develop` into `main` with `release`. NEVER merge `develop` into `integration`, which takes every patch along, and NEVER merge either one into a patch branch.
-4. Run `tooling/workbench.py` from `develop` or `integration`. A patch branch does not have it.
-5. An exit status other than 0 means that it is not done. Do the steps in the last lines of the output. If there are none, search the [runbook](runbook.md) for the message. A `warning:` needs an answer too.
-6. NEVER weaken or skip a gate to get past it. Repair the cause.
-
-An AI agent also MUST NOT do these unless a person asked for that very step: open an issue or pull request upstream, push, release, roll back, force a push, or use `--allow-rewrite`, `--allow-deletions` or `--skip`.
-
-## Commands
-
-```bash
-git switch develop
-python3 tooling/workbench.py status                  # what is waiting where; changes nothing
-python3 tooling/workbench.py check                   # which patches still fit upstream
-python3 tooling/workbench.py gates develop           # build and test develop in a clean checkout
-python3 tooling/workbench.py sync                    # take new upstream commits into integration
-python3 tooling/workbench.py build                   # put integration and all patches together
-python3 tooling/workbench.py release --tag v1.0      # merge develop into main and tag it
-```
-
-`python3 tooling/workbench.py <command> --help` lists the options. Exit status 0 is success, 1 a failure or a patch that needs work, 2 a wrong argument. `check --json` prints the result for a program.
+`python3 tooling/workbench.py <command> --help` lists the options. Exit status 1 is a failure or a patch that needs work, 2 a wrong argument. `check --json` prints the result for a program.
 
 ## Files
 
@@ -49,10 +43,12 @@ python3 tooling/workbench.py release --tag v1.0      # merge develop into main a
 
 ## Tell your AI agent
 
-An agent does not find this page by itself. Put this line into the file that it reads at the start, such as `AGENTS.md` or `CLAUDE.md`, as fork-only work:
+An agent does not find this page by itself. Put these lines into the file that it reads at the start, such as `AGENTS.md` or `CLAUDE.md`, as fork-only work:
 
 ```
-This is a fork. Before you create a branch, commit, merge or release, read docs/fork/README.md and follow its rules.
+This is a fork. Before you create a branch, commit, merge or release:
+git show develop:docs/fork/README.md
+Find the task in its table and follow its rules.
 ```
 
 The [license](LICENSE) in this directory covers the workbench: `tooling/workbench.py`, `.github/workflows/sync-upstream.yml` and the documentation here. It does not change the license of the project, or of your patches.

@@ -118,7 +118,7 @@ git push origin develop fix/empty-name
 
 Keep the branch `fix/empty-name`. It is the clean copy, which you can send to upstream and carry over to its next version.
 
-`tooling/workbench.py` is not on a patch branch, because upstream does not have it. Switch back to `develop` before you use it, as above.
+A patch branch has neither `tooling/workbench.py` nor `docs/fork/`, because upstream does not have them. Switch back to `develop` before you use them, as above.
 
 ## 5. Give the fork its own name
 
@@ -301,3 +301,4 @@ The last command runs the gates on upstream plus your patch alone, and names wha
 | You want to publish | Step 6 |
 | Something stopped with a message | The [runbook](runbook.md) |
 | You want to know more about a step | The [guide](guide.md) |
+| An AI agent works in the fork | [Tell it about the rules](README.md#tell-your-ai-agent) |
