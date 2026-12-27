@@ -31,7 +31,7 @@ There is no build step and no dependency. The script itself cannot run in this c
 Properties that a change must keep:
 
 - A target branch moves only after every blocking gate passed on exactly the commit it moves to.
-- The user's checkout is not switched, and uncommitted work is never overwritten (`reset --keep`, never `--hard`, outside the tool's own worktrees).
+- The user's checkout is not switched to another commit, and uncommitted work is never overwritten (`switch --no-overwrite-ignore` moves the branch it is on; never `--hard` outside the tool's own worktrees).
 - An operation that could not find out something fails. It does not report "nothing to do".
 - In `sync-upstream.yml`, the job that runs gates has no write token, and the job with the token runs no upstream code.
 
