@@ -1642,17 +1642,17 @@ def merge_commit(tree: Git, base: str, source: str, message: str, protected: Seq
 
     Protected paths are put back before conflicts are counted: the fork's version wins
     there in any case, so a conflict in one of them is not a question for the user."""
+    # Resolutions are looked up below, once protected paths are settled. Recorded here, the choice of the
+    # fork's version would silently win in every later merge of the clone, develop with integration included.
     result = tree.run(
-        "-c", "rerere.enabled=true", "-c", "rerere.autoupdate=true", *FOLLOW_RENAMES,
+        "-c", "rerere.enabled=false", *FOLLOW_RENAMES,
         "merge", "--no-ff", "--no-commit", "-m", message, source, check=False, quiet_hooks=True,
     )
+    for line in (result.stdout + result.stderr).splitlines():
+        if line.startswith("Path updated:"):
+            say(line)
     if tree.run("rev-parse", "--verify", "--quiet", "MERGE_HEAD", check=False).returncode != 0:
         raise WorkbenchError(f"git merge {source} failed:\n{(result.stderr or result.stdout).strip()}")
-    for line in (result.stdout + result.stderr).splitlines():
-        if "previous resolution" in line:
-            say(f"{line} Check that it still fits.")
-        elif line.startswith("Path updated:"):
-            say(line)
     if protected:
         # Before the restore: a case variant of a protected name that is still in the index
         # makes removing the protected name fail on a file system that ignores case.
@@ -1668,6 +1668,11 @@ def merge_commit(tree: Git, base: str, source: str, message: str, protected: Seq
         else:
             tree.run("clean", "-fdqx", "--", path, quiet_hooks=True)
     drop_moved_aside(tree, base, source, protected)
+    if tree.unmerged():
+        reused = tree.run("-c", "rerere.enabled=true", "-c", "rerere.autoupdate=true", "rerere", check=False, quiet_hooks=True)
+        for line in (reused.stdout + reused.stderr).splitlines():
+            if "previous resolution" in line:
+                say(f"{line} Check that it still fits.")
     conflicts = tree.unmerged()
     if not conflicts:
         tree.run("commit", "--quiet", "--allow-empty", "-m", message, quiet_hooks=True)

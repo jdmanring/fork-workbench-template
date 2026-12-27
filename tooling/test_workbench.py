@@ -1349,6 +1349,22 @@ class OwnConflictTest(PatchCase):
         self.assertNotIn("git rebase --onto", output)
 
 
+class RememberedTest(PatchCase):
+    def test_what_protection_decides_is_not_remembered_for_other_merges(self) -> None:
+        """Git reuses recorded resolutions in every merge of the clone, without leaving a mark in the file."""
+        self.patch("fix/a", {"README.md": "of develop\n", "a.txt": "x\n"})
+        self.git("switch", "-q", "integration")
+        self.commit({"README.md": "of integration\n"}, "own")
+        self.git("switch", "-q", "develop")
+        self.ok("build")
+        self.assertEqual(self.show("candidate:README.md"), "of integration")
+        self.commit({"README.md": "of develop\n"}, "stray")
+        subprocess.run(["git", "merge", "--no-edit", "integration"], cwd=self.fork, env=self.env, capture_output=True, check=False)
+        text = (self.fork / "README.md").read_text()
+        self.assertIn("<<<<<<<", text)
+        self.assertIn("of develop", text)
+
+
 class StrayStepsTest(PatchCase):
     """What the warning prints is run as it is, so it has to work for every kind of change."""
 
