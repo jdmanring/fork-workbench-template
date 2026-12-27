@@ -95,6 +95,7 @@ What `check` writes in the column Notes is explained in [Keep patches applicable
 | `has an unknown setting` | A misspelling. The message lists the names that exist |
 | `must be a non-empty ...`, `must be a table` | The value has the wrong type. [Settings](guide.md#settings) has an example of each |
 | `write each gate as a [[gate]] section` | Two pairs of brackets, and `gate`, not `gates` |
+| `checks nothing` | The gate runs `true`, `echo` or the like. Without the project's tests, use the command that builds it. If that fails too, find out why first: [Write good gates](guide.md#write-good-gates) |
 | `two gates have the same name`, `two entries of [branches] name the same branch` | Give each its own name |
 | `is no plain name` | The commands that the script prints contain this name, and a shell would read more into it. Rename the branch or remote |
 | `[patches]: forbidden pattern` | The regular expression is not valid. The message says where |

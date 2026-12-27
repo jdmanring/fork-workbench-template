@@ -70,6 +70,8 @@ name = "test"
 run = "python3 -P -m unittest"
 ```
 
+If the tests do not run on your computer, use the command that builds the project. NEVER write a gate that always passes, such as `true`: every broken update and release would pass it.
+
 Run them. They MUST pass before you go on, or no later step can tell whether a change broke something:
 
 ```bash

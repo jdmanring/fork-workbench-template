@@ -752,6 +752,13 @@ class ConfigTest(ForkCase):
                 (self.fork / "workbench.toml").write_text(text)
                 self.assertIn(expected, self.fails("status"))
 
+    def test_a_gate_that_checks_nothing_is_refused(self) -> None:
+        for run in ("true", " true # for now", ":", "exit 0", "/bin/true", "echo no tests yet"):
+            with self.subTest(run), self.assertRaisesRegex(workbench.WorkbenchError, "checks nothing"):
+                workbench.parse_config(f'[[gate]]\nname = "a"\nrun = "{run}"')
+        for run in ("true && make", "echo building; make", "exit 0 || make", "trueish", "echo x > f && cmp f g"):
+            workbench.parse_config(f'[[gate]]\nname = "a"\nrun = "{run}"')
+
     def test_missing_config(self) -> None:
         (self.fork / "workbench.toml").unlink()
         self.assertRegex(self.fails("status"), "workbench.toml not found.*git switch develop")
@@ -1841,11 +1848,27 @@ class InitTest(ForkCase):
         self.git("switch", "-q", "integration", cwd=self.new)
         self.assertTrue((self.new / "docs/fork/README.md").is_file())
         config = self.new / "workbench.toml"
-        config.write_text(config.read_text().split("[[gate]]")[0] + '[[gate]]\nname = "a"\nrun = "true"\n')
+        config.write_text(config.read_text().split("[[gate]]")[0] + '[[gate]]\nname = "a"\nrun = "test -e app.txt"\n')
         self.git("commit", "-qam", "gates", cwd=self.new)
         self.upstream({"app.txt": "2\n"})
         self.ok("sync", cwd=self.new)
         self.assertIn("already set up", self.fails("init", cwd=self.new))
+
+    def test_projects_in_c_get_a_gate_that_builds_them(self) -> None:
+        cases = {
+            ("configure.ac", "autogen.sh", "Makefile.am"): ["NOCONFIGURE=1 ./autogen.sh && ./configure && make"],
+            ("configure.ac",): ["autoreconf -fi && ./configure && make"],
+            ("configure", "Makefile"): ["./configure && make"],
+            ("meson.build", "configure.ac"): ["meson setup _build && meson compile -C _build", "meson test -C _build"],
+            ("CMakeLists.txt",): ["cmake -S . -B _build && cmake --build _build"],
+            ("Makefile",): ["make", "make check"],
+            ("Cargo.toml", "Makefile"): ["cargo check --all-targets", "cargo test"],
+        }
+        for files, expected in cases.items():
+            with self.subTest(files), tempfile.TemporaryDirectory() as root:
+                for name in files:
+                    (Path(root) / name).write_text("all:\n\ncheck: all\n" if name == "Makefile" else "")
+                self.assertEqual([run for _, run in workbench.detect_gates(Path(root))], expected)
 
     def test_unrecognized_project_gets_no_pretend_gate(self) -> None:
         self.clone()

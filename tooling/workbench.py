@@ -189,6 +189,12 @@ def parse_config(text: str) -> Config:
     gates = tuple(build_section(Gate, table, "[[gate]]") for table in tables)
     if len({gate.name for gate in gates}) != len(gates):
         raise WorkbenchError(f"{CONFIG_NAME}: two gates have the same name")
+    for gate in gates:
+        if re.fullmatch(r"\s*((/usr)?/bin/true|true|:|exit 0|echo\b[^;&|<>$`]*)?\s*(#.*)?", gate.run):
+            raise WorkbenchError(
+                f"{CONFIG_NAME}: gate {gate.name!r} checks nothing, so every broken update and release would pass. "
+                "Use the command that builds the project, and add its tests if they pass"
+            )
     data["branches"] = build_section(Branches, data.get("branches", {}), "[branches]")
     data["patches"] = build_section(Patches, data.get("patches", {}), "[patches]")
     for pattern in data["patches"].forbidden:
@@ -1659,6 +1665,22 @@ def detect_gates(root: Path) -> list[tuple[str, str]]:
         gates += [("rust-build", f"cargo check --all-targets{locked}"), ("rust-test", f"cargo test{locked}")]
     if has("go.mod"):
         gates += [("go-build", "go build ./..."), ("go-vet", "go vet ./..."), ("go-test", "go test ./...")]
+    if gates:
+        return gates  # A Makefile beside these mostly calls the same commands.
+    if has("meson.build"):
+        return [("build", "meson setup _build && meson compile -C _build"), ("test", "meson test -C _build")]
+    if has("CMakeLists.txt"):
+        gates.append(("build", "cmake -S . -B _build && cmake --build _build"))
+        if re.search(r"enable_testing|include\s*\(\s*CTest", read("CMakeLists.txt"), re.IGNORECASE):
+            gates.append(("test", "ctest --test-dir _build --output-on-failure"))
+    elif has("autogen.sh", "configure.ac", "configure"):
+        prepare = "NOCONFIGURE=1 ./autogen.sh && " if has("autogen.sh") else "" if has("configure") else "autoreconf -fi && "
+        gates.append(("build", prepare + "./configure && make"))
+    elif has("Makefile", "GNUmakefile"):
+        gates.append(("build", "make"))
+        target = re.search(r"^(check|test)\s*:(?!=)", read("Makefile") or read("GNUmakefile"), re.MULTILINE)
+        if target:
+            gates.append(("test", f"make {target[1]}"))
     return gates
 
 
