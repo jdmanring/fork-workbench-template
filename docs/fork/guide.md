@@ -9,6 +9,7 @@ Every task in a fork that uses the workbench, and every setting. New here? Do th
 | Bring in changes from before the workbench | [Bring in changes you already have](#bring-in-changes-you-already-have) |
 | Get what is new upstream | [Take new upstream commits](#take-new-upstream-commits), [Undo a sync](#undo-a-sync) |
 | Keep my patches working | [Keep patches applicable](#keep-patches-applicable), [Rebuild from the patches](#rebuild-from-the-patches) |
+| Get rid of a change | [Remove a patch from the fork](#remove-a-patch-from-the-fork), [Take a patch out of integration](#take-a-patch-out-of-integration) |
 | Publish | [Release](#release), [Give the fork its own identity](#give-the-fork-its-own-identity) |
 | Have it run by itself | [Scheduled sync on GitHub](#scheduled-sync-on-github) |
 | Look up a setting | [Settings](#settings), [Write good gates](#write-good-gates) |
@@ -136,7 +137,7 @@ git push origin develop
 
 `sync` prepares the merge in a worktree under `~/.cache/fork-workbench/` and runs the gates there. It moves `integration` only when all blocking gates pass, and then tags it `LKG-<date>-<time>` in UTC.
 
-If it stops at a conflict or a failed gate, the output names the worktree. Repair and commit there, then:
+If it stops at a conflict or a failed gate, the output has the steps: repair and commit in the folder that it names, come back, and then:
 
 ```bash
 python3 tooling/workbench.py sync --continue    # runs the gates and moves integration
@@ -196,6 +197,22 @@ git switch develop
 git merge --no-edit integration
 git cherry-pick upstream-mirror..fix/thing
 ```
+
+## Remove a patch from the fork
+
+A change that you no longer want, or that upstream has solved in another way. Undo it in `develop`, and give its branch a name that `build` and `check` do not look at, so that you still have it:
+
+```bash
+git switch develop
+git log --oneline --no-merges integration..develop
+git revert --no-edit <each commit of the patch, newest first>
+git branch -m fix/thing dropped/fix/thing
+python3 tooling/workbench.py build
+```
+
+`build` should say that `develop` has the same content. The next release is without the patch. If the branch is on GitHub too, delete it there, or `build` finds it again: `git push origin --delete fix/thing`.
+
+If the change is not a patch but was made on `integration`, revert it there, and merge `integration` into `develop`.
 
 ## Rebuild from the patches
 
@@ -328,7 +345,41 @@ GitHub disables the schedule of a public repository after 60 days without activi
 
 ## Settings
 
-`workbench.toml` is read from the checkout the command runs in. A misspelled setting is an error.
+`workbench.toml` is read from the checkout the command runs in. A misspelled setting is an error. A complete file, in which every line but the gates may be left out:
+
+```toml
+upstream_remote = "upstream"
+upstream_branch = "main"
+origin_remote = "origin"
+protected = ["README.md", "workbench.toml", "tooling/workbench.py", ".github/workflows/sync-upstream.yml", "docs/fork/"]
+max_deleted_files = 100
+max_deleted_percent = 50
+
+[branches]
+release = "main"
+
+[patches]
+branches = ["fix/*", "feat/*"]
+ignore = ["fix/experiment-*"]
+order = ["fix/first"]
+max_commits = 3
+forbidden = ["/home/[A-Za-z0-9._-]+/"]
+
+[[gate]]
+name = "test"
+run = "python3 -P -m unittest"
+timeout = 600
+
+[[gate]]
+name = "lint"
+run = "ruff check ."
+blocking = false
+
+[[gate]]
+name = "contacts"
+run = "! git grep -nIi 'github[.]com/OWNER/PROJECT/issues' -- ':!docs/fork' ':!workbench.toml'"
+fork_only = true
+```
 
 | Setting | Default | Meaning |
 |---|---|---|

@@ -36,6 +36,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -58,6 +59,7 @@ VERSION = "0.1.0"
 # A fork under a new name renames directories. Files that upstream adds to the old one follow.
 FOLLOW_RENAMES = ("-c", "merge.directoryRenames=true")
 CONFIG_NAME = "workbench.toml"
+RUN = "python3 tooling/workbench.py"  # Messages name complete commands, which can be run as they are.
 
 # Git exports these inside hooks. Any of them would point the commands below at
 # another repository or index than the one named by their working directory.
@@ -382,7 +384,7 @@ class Workbench:
         if not path.is_file():
             raise WorkbenchError(
                 f"{path} not found. The workbench is on integration and develop, not on a patch branch: "
-                f"git switch develop. A fork without these branches needs 'init' first."
+                f"git switch develop. A fork without these branches has to be set up first: docs/fork/walkthrough.md, step 2."
             )
         config = parse_config(path.read_text(encoding="utf-8"))
         if root.match(f"fork-workbench/*/{operation}"):
@@ -717,7 +719,7 @@ class Workbench:
             raise WorkbenchError(
                 f"this merge deletes {len(deleted)} of {plural(total, 'file')}, more than {CONFIG_NAME} allows. "
                 f"Nothing was promoted. Inspect {staged.path}, then accept it with "
-                f"'sync --continue --allow-deletions' or drop it with 'sync --abort'."
+                f"'{RUN} sync --continue --allow-deletions' or drop it with '{RUN} sync --abort'."
             )
 
     def explain_failure(self, gate: str, target: str, skip: Sequence[str]) -> None:
@@ -865,6 +867,24 @@ class Workbench:
                 patch.problems.append(f"contains forbidden text: {', '.join(hits)}")
         return patch
 
+    def warn_of_patches_in_integration(self) -> None:
+        """Whoever merges develop into integration takes every patch along, and gets no error from Git."""
+        b = self.config.branches
+        mirror, integration = self.find(b.mirror), self.find(b.integration)
+        if mirror is None or integration is None:
+            return
+        own = set(self.git.paths("diff", "--name-only", "-z", mirror, integration))
+        found = []
+        with contextlib.suppress(WorkbenchError):  # A wrong order is an error of build, not of this.
+            for name, commit in self.patch_branches().items():
+                with contextlib.suppress(WorkbenchError):  # No common history.
+                    files = self.git.paths("diff", "--name-only", "-z", f"{mirror}...{commit}")
+                    if files and own.issuperset(files) and self.adds_nothing(integration, commit):
+                        found.append(name)
+        if found:
+            warn(f"{', '.join(found)} is in {b.integration} too, so no build can leave it out. Somebody merged {b.develop} or "
+                 f"the patch there. To repair it: docs/fork/guide.md, 'Take a patch out of integration'")
+
     def adds_nothing(self, target: str, commit: str) -> bool:
         """Whether merging the commit would leave the content of the target as it is."""
         tree, conflicts = self.git.merge_tree(target, commit)
@@ -952,7 +972,7 @@ class Workbench:
         if staged.exists():
             # Left by --resolve. The resolution is recorded, so the work here is repeated.
             if staged.path.is_dir() and staged.tree.uncommitted():
-                raise WorkbenchError(f"{staged.path} has uncommitted work. Commit it there, or use 'build --abort'.")
+                raise WorkbenchError(f"{staged.path} has uncommitted work. Commit it there, or drop it with '{RUN} build --abort'.")
             say(f"Starting again. Only the conflict resolution is reused from {self.git.short(staged.branch)}, "
                 f"the last commit in {staged.path}.")
             staged.remove()
@@ -975,7 +995,7 @@ class Workbench:
                 if conflicts and args.resolve:
                     raise StoppedForUser(
                         f"{name} conflicts in: {', '.join(conflicts)}\nResolve and commit in {staged.path}, "
-                        f"then run 'build' again. The resolution is recorded and will be reused."
+                        f"then run '{RUN} build' again. The resolution is recorded and will be reused."
                     )
                 if conflicts:
                     staged.tree.run("reset", "--hard", "--quiet", quiet_hooks=True)
@@ -1115,7 +1135,7 @@ class Workbench:
         if args.tag:
             chosen = next(((t, s) for t, s in tags if t == args.tag), None)
             if chosen is None:
-                raise WorkbenchError(f"there is no tag {args.tag!r}; see rollback --list")
+                raise WorkbenchError(f"there is no tag {args.tag!r}; see '{RUN} rollback --list'")
             if not self.git.is_ancestor(chosen[1], current):
                 raise WorkbenchError(f"{args.tag} is not in the history of {name}, so going there is not a rollback")
         else:
@@ -1130,7 +1150,7 @@ class Workbench:
                 raise WorkbenchError(
                     f"no LKG tag is older than the current {name}. To undo the first sync, find the commit before it "
                     f"with 'git log --first-parent {name}', then run 'git tag LKG-start <commit>' and "
-                    f"'rollback --tag LKG-start'."
+                    f"'{RUN} rollback --tag LKG-start'."
                 )
             chosen = min(earlier, key=lambda pair: self.git.count(current, f"^{pair[1]}"))
         tag, target = chosen
@@ -1205,7 +1225,7 @@ class Staged:
         if self.exists():
             raise WorkbenchError(
                 f"a {self.operation} is already waiting in {self.path}. "
-                f"Finish it with '{self.operation} --continue' or drop it with '{self.operation} --abort'."
+                f"Finish it with '{RUN} {self.operation} --continue' or drop it with '{RUN} {self.operation} --abort'."
             )
 
     def remove(self) -> None:
@@ -1263,11 +1283,11 @@ class Staged:
             )
         head = self.require_head()
         if not self.git.is_ancestor(base, head):
-            raise WorkbenchError(f"{self.target} has moved since; use '{self.operation} --abort' and start again")
+            raise WorkbenchError(f"{self.target} has moved since; run '{RUN} {self.operation} --abort' and start again")
         first = self.git.lines("rev-list", "--first-parent", "--reverse", f"{base}..{head}")[:1]
         source = self.git.commit(f"{first[0]}^2") if first else None
         if source is None:
-            raise WorkbenchError(f"{self.path} does not hold a merge; use '{self.operation} --abort' and start again")
+            raise WorkbenchError(f"{self.path} does not hold a merge; run '{RUN} {self.operation} --abort' and start again")
         return source
 
     def require_head(self) -> str:
@@ -1281,7 +1301,7 @@ class Staged:
     def promote(self, head: str, base: str, tag: str | None, message: str) -> None:
         """Tag the checked commit and move the target to it: both, or neither."""
         if self.require_head() != head:
-            raise WorkbenchError(f"{self.path} got another commit while the gates ran; use '{self.operation} --continue'")
+            raise WorkbenchError(f"{self.path} got another commit while the gates ran; run '{RUN} {self.operation} --continue'")
         if tag:
             self.git.run("tag", "-a", tag, head, "-m", message)
         try:
@@ -1296,14 +1316,22 @@ class Staged:
         return (
             f"{plural(len(conflicts), 'file')} in conflict:\n"
             + "".join(f"  {path}\n" for path in conflicts)
-            + f"{self.target} was not touched. Resolve and commit in {self.path},\n"
-            f"then run '{self.operation} --continue', or drop it with '{self.operation} --abort'."
+            + f"{self.target} was not touched. The merge waits in a folder of its own. To finish it:\n"
+            + self.steps("resolve the conflict in each file named above", "git commit --all --no-edit")
         )
 
     def failure_help(self, gate: str) -> str:
         return (
-            f"gate {gate} failed. {self.target} was not touched. Commit a fix in {self.path},\n"
-            f"then run '{self.operation} --continue', or drop it with '{self.operation} --abort'."
+            f"gate {gate} failed. {self.target} was not touched. The merge waits in a folder of its own. To repair it:\n"
+            + self.steps("repair the cause", "git add --all && git commit -m 'Repair the merge'")
+        )
+
+    def steps(self, work: str, commit: str) -> str:
+        return (
+            f"  1. cd {shlex.quote(str(self.path))}\n"
+            f"  2. {commit}  # after you {work}\n"
+            f"  3. cd {shlex.quote(str(self.git.root))} && {RUN} {self.operation} --continue\n"
+            f"To drop it instead: {RUN} {self.operation} --abort"
         )
 
 
@@ -1656,6 +1684,13 @@ def dispatch(args: argparse.Namespace) -> int:
     if args.command == "init":
         return init(args)
     bench = Workbench.open(Path.cwd(), args.command)
+    code = run_operation(bench, args)
+    if args.command in ("status", "sync", "build", "release") and not getattr(args, "abort", False):
+        bench.warn_of_patches_in_integration()
+    return code
+
+
+def run_operation(bench: Workbench, args: argparse.Namespace) -> int:
     match args.command:
         case "status":
             return bench.status()

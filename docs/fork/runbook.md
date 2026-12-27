@@ -1,34 +1,123 @@
 # Runbook
 
-What to do about each message of `python3 tooling/workbench.py`. Search this page for words from the message. In the tables, `sync --continue` is short for `python3 tooling/workbench.py sync --continue`.
+Every message of `python3 tooling/workbench.py` that starts with `error:` or `warning:`, and what to do about it. Search this page for a few words from the message. `...` stands for a name or number that differs.
 
-Every failure ends with exit status 1, and leaves `integration`, `develop` and `main` where they were unless noted.
+1. Read the last lines of the output. If they are numbered steps, do them as they are.
+2. If not, find the message below.
+3. If the message starts with `git ... failed`, Git itself refused. Its own words follow, and [Git refused](#git-refused) has the common ones.
+
+A command that stopped has exit status 1. It has not moved `integration`, `develop` or `main`, unless the table says so. In the tables, `sync` is short for `python3 tooling/workbench.py sync`, and the same for the other commands.
+
+## Before anything ran
+
+| Message | Do this |
+|---|---|
+| `workbench.toml not found`, or Python `can't open file ... tooling/workbench.py` | You are on a branch without the workbench, such as a patch branch: `git switch develop` |
+| `is not inside a Git working tree` | Go to the folder of your clone |
+| `this clone is shallow` | `git fetch --unshallow` |
+| `no gates are configured` | Add the commands that build and test the project: [Write good gates](guide.md#write-good-gates) |
+| `skip names no configured gate` | Use a `name` from a `[[gate]]` in `workbench.toml` |
+| `is not a commit` | The name after `gates` is no branch, tag or commit of this clone. `git branch --all` lists the branches |
+| `branch ... does not exist here or on origin` | For `main`: [Release](guide.md#release). For another branch: `git fetch origin`, or the fork is [not set up](walkthrough.md#2-set-up-the-branches) |
+| `remote ... does not exist` | `git remote add upstream <address of the original project>` |
+| `another sync is running` | Also for `build` and `release`. Wait for the other run, or stop it. After a crash there is nothing to clean up. |
+| `already waiting` | An earlier attempt was not finished. Use `--continue` or `--abort`. |
+| `is in progress`, after `no sync` | There is nothing to continue. Run the command without `--continue` |
+| `that this clone lacks` | Someone else, or the scheduled sync, has published first. Run `git fetch origin`, then update your branch. |
 
 ## A sync, build or release stopped
 
 | Message | Do this |
 |---|---|
-| `N files in conflict` | Go to the worktree named. Resolve, `git add`, `git commit`. Then run the command with `--continue`. |
-| `gate X failed` and `also fails on unmodified upstream` | First rule out this machine: a missing package or tool fails on both sides too. Compare the two outputs, as a failure of the fork can hide among the others. If upstream is the cause, report it there. To go on meanwhile, commit a small fix in the worktree and use `--continue`, or `--abort` and use `sync --to <last good commit>`. |
-| `gate X failed` and `in the fork's own changes` | An upstream change broke the fork's code. Fix it in the worktree and use `--continue`. |
+| `N files in conflict` | Do the numbered steps. In each file, keep what is right from both sides and delete the lines that start with `<<<<<<<`, `=======` and `>>>>>>>` |
+| `gate ... failed` | Do the numbered steps. The `RESULT` line above them says whose failure it is, see the next four rows |
+| `RESULT: ... also fails on unmodified upstream` | First rule out this machine: a missing package or tool fails on both sides too. Compare the two outputs, as a failure of the fork can hide among the others. If upstream is the cause, report it there. To go on meanwhile, commit a small fix in the worktree and use `--continue`, or `--abort` and use `sync --to <last good commit>`. |
+| `RESULT: ... in the fork's own changes` | An upstream change broke the fork's code. Fix it in the worktree and use `--continue`. |
 | `upstream alone already fails at Y` | Fix or relax gate Y first. |
 | `checks what only the fork has` | The update brought back something that a gate of the fork rejects, such as upstream's name or address. Change the lines shown above the message in the worktree, commit, and use `--continue`. |
+| The gate itself is wrong | `sync --abort`, correct `workbench.toml` on `integration`, commit, and start again. A repair in the waiting folder does not change the gates |
+| `candidate was not touched` | A build failed. The `RESULT` line names the patch that causes it. Repair it in its own branch, and build again |
+| `conflicts in ... Resolve and commit in` | From `build --resolve`. Resolve and commit in the folder named, then run `build` again |
+| `left out because of conflicts` | `candidate` was made without these patches. [Rebuild from the patches](guide.md#rebuild-from-the-patches) has three ways to get them in |
 | `changed tracked files` | The gate edits files, usually a lockfile. Use a command that only verifies. |
 | `made or checked out another commit` | The gate ran `git commit` or `git checkout`. Remove that from the command. |
-| `has commits that 'build' did not make` | Someone worked on `candidate`. Rename that branch, move the commits to patch branches, and build again. |
-| `this clone is shallow` | `git fetch --unshallow` |
-| `workbench.toml not found`, or Python `can't open file ... tooling/workbench.py` | You are on a branch without the workbench, such as a patch branch. `git switch develop` |
-| `branch 'main' does not exist` | [Release](guide.md#release) |
 | `no result within N s` | The gate hung, or needs a higher `timeout`. |
 | `this merge deletes N of M files` | Inspect the worktree. Continue with `--continue --allow-deletions`, or drop it with `--abort`. |
 | `rewrote its history` | Compare with `git log --oneline --left-right upstream-mirror...upstream/main`. If the commits marked `<` are yours, someone committed to the mirror: move them to a patch branch. Otherwise ask upstream why, then use `--allow-rewrite`. |
-| `already waiting` | An earlier attempt was not finished. Use `--continue` or `--abort`. |
-| `another sync is running` | Also for `build` and `release`. Wait for the other run, or stop it. After a crash there is nothing to clean up. |
+| `has commits that 'build' did not make` | Someone worked on `candidate`. Rename that branch, move the commits to patch branches, and build again. |
 | `this merge changes protected files` | If the repair did not need that, restore them before you publish: on `integration`, `git checkout integration@{1} -- <file>`, then commit. |
 | `has uncommitted work` | Commit in the worktree named. A hook of upstream that cannot run there can be skipped with `git commit --no-verify`; the gates still run. |
+| `is no longer on ...`, or `is not on ...; check that branch out there` | Somebody switched branches in the waiting folder. Go there and run `git switch workbench/sync`, or `workbench/release`. If commits were made on the other branch, `git merge` it |
+| `does not hold a merge` | The merge in the waiting folder was undone. Use `--abort` and start again |
+| `got another commit while the gates ran` | The new commit was not tested. Use `--continue`, which tests it |
 | `has moved since` | The branch got new commits during the repair. Use `--abort` and start again. Git reuses the conflict resolutions it recorded. |
+| `moved while this command was running` | Somebody else, or another window, changed the branch. Run the command again |
 | `is checked out in ... with changes that this would overwrite` | Commit, stash or move the changes in that checkout. Ignored files count too. If the message came at the end of a sync, `sync --continue` goes on from there. |
-| `that this clone lacks` | Someone else, or the scheduled sync, has published first. Run `git fetch origin`, then update your branch. |
+| `is checked out in ..., which is missing` | If you deleted that folder, `git worktree prune`. If it is on a disk that is not connected, connect it |
+| `upstream has no branch, tag or commit` | The name after `--to` has to exist upstream. `git ls-remote upstream` lists the names |
+| `is not part of upstream/...` | Only with `--checked`: the commit is not in upstream's branch. Treat it as hostile until you know where it came from |
+| `this merge gives ..., but the gates checked ...` | See [The scheduled sync is failing](#the-scheduled-sync-is-failing) |
+
+## A warning after a command that succeeded
+
+| Message | Do this |
+|---|---|
+| `is in integration too` | Somebody merged `develop` or a patch into `integration`. [Take a patch out of integration](guide.md#take-a-patch-out-of-integration) |
+| `no LKG tag was made` | A gate was skipped, so `rollback` cannot return to this state. Run `gates integration`. If it passes, tag the state: `git tag LKG-<name> integration` |
+| `was NOT pushed` | `integration` is published and `upstream-mirror` is not. [A push failed](#a-push-failed) |
+| `could not delete all of` | Delete the folder named. A gate has left files there that you may not change; `chmod -R u+w <folder>` helps |
+
+## Checks, releases and rollback
+
+What `check` writes in the column Notes is explained in [Keep patches applicable](guide.md#keep-patches-applicable).
+
+| Message | Do this |
+|---|---|
+| `not a patch branch` | The name does not match `branches` under `[patches]` in `workbench.toml`, for example `fix/*`. Rename the branch, or add a pattern |
+| `every gate is fork_only` | `check --ready` needs a gate that upstream's own code can pass, such as its tests |
+| `needs these two lines around the generated table` | Put the two lines shown back into `pr-status.md`, one below the other |
+| `tag ... already exists; choose another one` | Name a new tag: `release --tag v1.4.1` |
+| `and it was not pushed, because there was nothing to merge` | The release was made before, without `--push`. Push it with the command shown |
+| `there is no tag`, `is not in the history of` | `rollback --list` shows the tags that a rollback can go to |
+| `no LKG tag is older` | This would undo the first sync. The message has the commands |
+| `add --yes to confirm` | A rollback asks for confirmation, which needs a terminal. Read what it is about to remove, then repeat it with `--yes` |
+
+## Settings in workbench.toml
+
+| Message | Do this |
+|---|---|
+| `has an unknown setting` | A misspelling. The message lists the names that exist |
+| `must be a non-empty ...`, `must be a table` | The value has the wrong type. [Settings](guide.md#settings) has an example of each |
+| `write each gate as a [[gate]] section` | Two pairs of brackets, and `gate`, not `gates` |
+| `two gates have the same name`, `two entries of [branches] name the same branch` | Give each its own name |
+| `[patches]: forbidden pattern` | The regular expression is not valid. The message says where |
+| `protected path ... must be a file or directory in the repository` | Write it from the top of the repository, without `/` in front and without `..` |
+| `[patches] order names no patch branch` | The branch is gone or renamed. Take it out of `order` |
+
+## Setting up with init
+
+| Message | Do this |
+|---|---|
+| `run this inside a clone of your fork`, `this is the template itself` | Go to the clone of your fork, and call the script of the template from there, as in the [walkthrough](walkthrough.md#2-set-up-the-branches) |
+| `is not a complete copy of the template` | Clone the whole template again |
+| `there is no remote ...; name the project you forked` | Add `--upstream <address of the original project>` |
+| `remote ... already points to` | Leave `--upstream` out, or correct the address: `git remote set-url upstream <address>` |
+| `cannot tell upstream's default branch` | Add `--branch <name>` |
+| `upstream already has ..., which this would overwrite` | Upstream uses one of the workbench's file names. The workbench cannot be added next to it |
+| `upstream has a symbolic link at` | Files would be written to where the link leads. The workbench cannot be added to this project |
+| `git cannot create the branch ... beside` | Rename the branches named, with the command shown |
+| `already set up` | Nothing to do. For a newer version: [Update the workbench](guide.md#update-the-workbench) |
+| `only one of ... exists; create or rename the other first` | An earlier setup was not finished. If you have no work on the one that exists, delete it with `git branch -D <name>` and run `init` again |
+| `exists already; merge or delete it first` | `fork/workbench` is left from an earlier `init`. Merge it into `integration`, or delete it |
+
+## Git refused
+
+| Message | Do this |
+|---|---|
+| `Could not resolve host`, `Could not read from remote repository`, `Authentication failed` | The network, the address or the login. `git fetch upstream` and `git fetch origin` show which |
+| `[rejected]`, `non-fast-forward`, `fetch first` | Somebody published before you. `git fetch origin`, merge, and push again. NEVER force it |
+| `git merge ... failed`, `cannot merge`, `cannot compare` | If it says `unrelated histories`, the branch does not come from this project. Otherwise, a commit is missing: `git fetch --all` |
+| `Please tell me who you are` | `git config --global user.name "<name>"` and `git config --global user.email "<address>"` |
 
 ## A push failed
 

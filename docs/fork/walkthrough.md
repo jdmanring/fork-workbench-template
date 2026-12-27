@@ -252,15 +252,15 @@ python3 tooling/workbench.py sync --push || true
 ```text
 1 file in conflict:
   widget.py
-integration was not touched. Resolve and commit in
+integration was not touched. The merge waits in a folder of its own. To finish it:
 ```
 
-Go there, settle the conflict, and commit. Then return to your clone and continue:
+The output goes on with the three steps, with the real folders filled in. Go to the folder, settle the conflict between the `<<<<<<<` and `>>>>>>>` lines, and commit. Then return to your clone and continue:
 
 ```bash
 cd <the folder that the output names>
 # edit widget.py
-git commit -am "Merge upstream, keep the name Gadget"
+git commit --all --no-edit
 cd -
 python3 tooling/workbench.py sync --continue --push
 git merge --no-edit integration

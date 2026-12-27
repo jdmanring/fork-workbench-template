@@ -8,6 +8,7 @@
     python3 tooling/test_workbench.py SyncTest.test_conflict_is_repaired_and_continued
 """
 
+import ast
 import json
 import os
 import re
@@ -382,6 +383,22 @@ class SyncTest(ForkCase):
         self.upstream({"app.txt": "2\n"})
         self.assertIn("another sync is running", self.ok("sync"))
         self.assert_no_leftovers()
+
+    def test_the_steps_printed_after_a_stop_can_be_run_as_they_are(self) -> None:
+        for case in ("conflict", "gate"):
+            with self.subTest(case):
+                if case == "conflict":
+                    self.commit({"app.txt": "fork\n", "tooling/workbench.py": TOOL.read_text()}, "fork change")
+                    self.upstream({"app.txt": "2\n"})
+                else:
+                    self.upstream({"broken-test": "x\n"})
+                output = self.fails("sync")
+                steps = re.findall(r"^  \d\. (.+)$", output, re.MULTILINE)
+                self.assertEqual(len(steps), 3, output)
+                script = "\n".join([steps[0], "rm -f broken-test; echo both > app.txt", steps[1], steps[2]])
+                done = subprocess.run(["bash", "-e", "-c", script], cwd=self.tmp, env=self.env, capture_output=True, text=True, check=False)
+                self.assertEqual(done.returncode, 0, f"{script}\n{done.stdout}{done.stderr}")
+                self.assert_no_leftovers()
 
     def test_an_abandoned_merge_cannot_be_continued(self) -> None:
         self.commit({"app.txt": "fork\n"}, "fork change")
@@ -809,6 +826,9 @@ class CheckTest(PatchCase):
         found = self.checked()
         self.assertEqual(found["fix/picked"]["problems"], ["is in integration too"])
         self.assertEqual(found["fix/other"]["problems"], [])
+        for command in (("status",), ("sync",), ("build",)):
+            self.assertRegex(self.ok(*command), "warning: fix/picked is in integration too")
+        self.assertNotIn("fix/other is in", self.ok("status"))
         # The way back that the guide describes.
         self.git("revert", "--no-edit", "HEAD")
         self.git("switch", "-q", "develop")
@@ -816,6 +836,7 @@ class CheckTest(PatchCase):
         self.git("cherry-pick", "upstream-mirror..fix/picked")
         self.assertEqual(self.checked()["fix/picked"]["problems"], [])
         self.assertEqual(self.checked()["fix/picked"]["in_develop"], "yes")
+        self.assertNotIn("in integration too", self.ok("status"))
         self.git("switch", "-q", "integration")
         self.git("merge", "-q", "--no-edit", "fix/other")
         self.assertEqual(self.checked()["fix/other"]["problems"], ["is in integration too"])
@@ -1057,6 +1078,29 @@ class RenamedForkTest(PatchCase):
         self.assertEqual(self.checked()["fix/f3"]["state"], "applies")
         self.ok("build")
         self.assertIn("return 33\n", self.show("candidate:newname/core.py") + "\n")
+
+
+class RemoveTest(PatchCase):
+    def test_a_patch_can_be_removed_as_the_guide_says(self) -> None:
+        self.patch("fix/keep", {"keep-me.txt": "x\n"})
+        self.patch("fix/thing", {"thing.txt": "x\n"}, commits=2)
+        self.git("push", "-q", "origin", "fix/thing")
+        self.git("fetch", "-q", "origin")
+        self.git("branch", "-f", "main", "upstream-mirror")
+        self.git("switch", "-q", "develop")
+        for name in ("fix/keep", "fix/thing"):
+            self.git("cherry-pick", f"upstream-mirror..{name}")
+        self.ok("release", "--tag", "v1")
+        guide = (TOOL.parents[1] / "docs/fork/guide.md").read_text(encoding="utf-8")
+        recipe = guide[guide.index("## Remove a patch"):].split("```bash\n")[1].split("```")[0].replace("python3 tooling/workbench.py", f"'{sys.executable}' '{TOOL}'")
+        commits = self.git("log", "--format=%h", "-2", "develop").split()
+        recipe = recipe.replace("<each commit of the patch, newest first>", " ".join(commits))
+        self.git("push", "-q", "origin", "--delete", "fix/thing")
+        done = subprocess.run(["bash", "-e", "-c", recipe], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("develop has the same content", done.stdout)
+        self.ok("release", "--tag", "v2")
+        self.assertEqual(self.git("ls-tree", "--name-only", "main", "--", "thing.txt", "step0.txt", "keep-me.txt"), "keep-me.txt")
 
 
 class ReleaseTest(ForkCase):
@@ -1521,6 +1565,32 @@ class DocsTest(unittest.TestCase):
                 # The rest explain themselves in --help.
                 if option not in ("-h", "--help", "--yes", "--remote", "--branch", "--json"):
                     self.assertTrue(option in documented, f"{name} {option}")
+
+    def test_the_runbook_has_every_message(self) -> None:
+        """A message is found by three words in a row that it always contains. One without fixed words
+        only passes on what Git or another function said, and needs no entry."""
+        def text(node: ast.expr) -> str:
+            if isinstance(node, ast.JoinedStr):
+                return "".join(text(value) for value in node.values)
+            if isinstance(node, ast.BinOp):
+                return text(node.left) + text(node.right)
+            return str(node.value) if isinstance(node, ast.Constant) else "\0"
+
+        def words(part: str) -> list[str]:
+            return re.findall(r"[a-z0-9_]+", part.lower())
+
+        runbook = f" {' '.join(words((self.ROOT / 'docs/fork/runbook.md').read_text(encoding='utf-8')))} "
+        for node in ast.walk(ast.parse(TOOL.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("WorkbenchError", "StoppedForUser", "warn"):
+                parts = [words(part) for part in text(node.args[0]).split("\0")]
+                runs = [" ".join(part[i:i + 3]) for part in parts for i in range(max(1, len(part) - 2)) if len(part) > 1]
+                with self.subTest(line=node.lineno, message=runs[:1]):
+                    self.assertTrue(not runs or any(f" {run} " in runbook for run in runs))
+
+    def test_the_example_settings_are_valid(self) -> None:
+        guide = (self.ROOT / "docs/fork/guide.md").read_text(encoding="utf-8")
+        example = guide[guide.index("## Settings"):].split("```toml\n")[1].split("```")[0]
+        self.assertEqual([gate.name for gate in workbench.parse_config(example).gates], ["test", "lint", "contacts"])
 
     def test_the_license_reaches_every_fork(self) -> None:
         text = (self.ROOT / "LICENSE").read_text(encoding="utf-8")

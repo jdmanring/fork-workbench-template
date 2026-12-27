@@ -11,10 +11,12 @@ This project is a fork. This page says how to work in it, for people and for AI 
    | Upstream could want it (a **patch**). If in doubt, it is one | `git switch -c fix/thing upstream-mirror` | [Make a patch](guide.md#make-a-patch) |
    | Only this fork wants it: its name, settings, this directory | `git switch -c fork/thing integration` | [Do fork-only work](guide.md#do-fork-only-work) |
 
+   To correct something, start again from the same place: a typo in the fork's own README is fork-only work, also if you see it on `develop`.
+
 2. NEVER commit to `upstream-mirror`, `candidate`, `workbench/*` or `main`. The script moves them. The one exception is a [hotfix](guide.md#release) on `main`.
 3. Merge in one direction only: `integration` into `develop`, and `develop` into `main` with `release`. NEVER merge `develop` into `integration`, which takes every patch along, and NEVER merge either one into a patch branch.
 4. Run `tooling/workbench.py` from `develop` or `integration`. A patch branch does not have it.
-5. An exit status other than 0 means that it is not done. The last lines of the output say what to do, and the [runbook](runbook.md) explains each message.
+5. An exit status other than 0 means that it is not done. Do the steps in the last lines of the output. If there are none, search the [runbook](runbook.md) for the message. A `warning:` needs an answer too.
 6. NEVER weaken or skip a gate to get past it. Repair the cause.
 
 An AI agent also MUST NOT do these unless a person asked for that very step: open an issue or pull request upstream, push, release, roll back, force a push, or use `--allow-rewrite`, `--allow-deletions` or `--skip`.
