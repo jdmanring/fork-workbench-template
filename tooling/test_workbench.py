@@ -1533,7 +1533,8 @@ class DocsTest(unittest.TestCase):
 
     def test_links_lead_somewhere(self) -> None:
         for page in [*self.ROOT.glob("*.md"), *self.ROOT.glob("docs/**/*.md")]:
-            for target, anchor in re.findall(r"\]\((?!https?:)([^)#]+)#?([^)]*)", page.read_text(encoding="utf-8")):
+            for target, anchor in re.findall(r"\]\((?!https?:)([^)#]*)#?([^)]*)", page.read_text(encoding="utf-8")):
+                target = target or page.name
                 self.assertTrue((page.parent / target).exists(), f"{page.name}: {target}")
                 if anchor:
                     headings = re.findall(r"^#+ (.+)$", (page.parent / target).read_text(encoding="utf-8"), re.MULTILINE)
@@ -1545,6 +1546,108 @@ class DocsTest(unittest.TestCase):
         self.assertEqual(len(found), 2, found)
         self.assertIn("no issue number", found[0])
         self.assertIn("placeholders", found[1])
+
+
+class WalkthroughTest(ForkCase):
+    """Runs docs/fork/walkthrough.md as it is written, and compares the output that it shows."""
+
+    PROGRAM = 'NAME = "Widget"\n\n\ndef greet(who):\n    return "Hello, " + who\n'
+    TESTS = (
+        "import unittest\n\nimport widget\n\n\nclass WidgetTest(unittest.TestCase):\n"
+        '    def test_greet(self):\n        self.assertEqual(widget.greet("Ada"), "Hello, Ada")\n'
+    )
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.widget, template = self.tmp / "widget-upstream", self.tmp / "template"
+        for folder in (self.widget, template, self.tmp / "work"):
+            self.git("init", "-q", str(folder), cwd=self.tmp)
+        shutil.rmtree(self.tmp / "work" / ".git")
+        contact = "Report bugs at https://github.com/example/widget/issues\n"
+        self.commit({"widget.py": self.PROGRAM, "test_widget.py": self.TESTS, "README.md": contact}, "Widget 1.0", self.widget)
+        self.git("clone", "-q", "--bare", str(self.widget), str(self.tmp / "widget-fork"), cwd=self.tmp)
+        shutil.copytree(TOOL.parent, template / "tooling", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(TOOL.parents[1] / "docs", template / "docs")
+        shutil.copytree(TOOL.parents[1] / ".github", template / ".github")
+        self.commit({}, "template", template)
+        places = {"example/widget": self.widget, "you/widget": self.tmp / "widget-fork", "jdmanring/fork-workbench-template": template}
+        for name, place in places.items():
+            self.git("config", "--global", f"url.{place}.insteadOf", f"https://github.com/{name}", cwd=self.tmp)
+
+    @staticmethod
+    def plain(text: str) -> str:
+        """Without what differs from run to run."""
+        text = re.sub(r"LKG-\d{8}-\d{6}", "LKG-TIME", text)
+        return re.sub(r"\b[0-9a-f]{7}\b", "COMMIT", re.sub(r"\d+\.\ds", "SECONDS", text))
+
+    def upstream_moves_on(self, step: str) -> None:
+        if step.startswith("7."):
+            self.commit({"farewell.py": "def part(who):\n    return who\n"}, "Widget 1.1", self.widget)
+        elif step.startswith("8."):
+            text = (self.widget / "widget.py").read_text()
+            self.commit({"widget.py": text.replace('"Widget"', '"Widget 2"')}, "Widget 2.0", self.widget)
+
+    def edit(self, instruction: str, step: str, root: Path, toml: list[str]) -> None:
+        """Do what a comment in the page tells the reader to do."""
+        def change(name: str, pattern: str, new: str) -> None:
+            text, count = re.subn(pattern, lambda _: new, (root / name).read_text(), flags=re.DOTALL)
+            self.assertTrue(count, f"{instruction}: {name} has no {pattern}")
+            (root / name).write_text(text)
+
+        match step[0], instruction:
+            case "3", "# edit workbench.toml":
+                change("workbench.toml", r"# \[\[gate\]\].*", toml[0])
+            case "4", "# edit the code and its tests":
+                change("widget.py", r"\+ who", '+ (who or "you")')
+            case "5", "# edit the name, the README and the address for bug reports":
+                change("widget.py", "Widget", "Gadget")
+                (root / "README.md").write_text("Gadget, a fork of Widget\n")
+            case "5", "# edit workbench.toml":
+                change("workbench.toml", r"protected = \[.*?\n\]\n", toml[1])
+                change("workbench.toml", r"\Z", "\n" + toml[2])
+            case "8", "# edit widget.py":
+                change("widget.py", r"<{7}.*>{7}[^\n]*\n", 'NAME = "Gadget 2"\n')
+            case "9", "# edit both drafts":
+                for kind in ("issue", "pr"):
+                    change(f"docs/fork/upstream/{kind}-drafts/fix-empty-name.md", r"\[[A-Za-z][^\]]*\]", "text")
+                change("docs/fork/upstream/pr-drafts/fix-empty-name.md", "Fixes #", "Fixes #12")
+            case _:
+                self.fail(f"the test does not know how to do this in step {step!r}: {instruction}")
+
+    def test_every_command_works_and_prints_what_the_page_shows(self) -> None:
+        page = (TOOL.parents[1] / "docs/fork/walkthrough.md").read_text(encoding="utf-8")
+        toml = re.findall(r"^```toml\n(.*?)^```$", page, re.DOTALL | re.MULTILINE)
+        cwd, step, output = self.tmp / "work", "", ""
+        for heading, language, text in re.findall(r"^## ([^\n]+)$|^```(\w+)\n(.*?)^```$", page, re.DOTALL | re.MULTILINE):
+            if heading:
+                step = heading
+                self.upstream_moves_on(step)
+            elif language == "text":
+                for line in text.splitlines():
+                    self.assertIn(self.plain(line), self.plain(output), f"shown in step {step!r}")
+            elif language == "bash":
+                output = ""
+                for line in text.splitlines():
+                    if line.startswith("#"):
+                        self.edit(line, step, cwd, toml)
+                    elif line.startswith("cd "):
+                        cwd = {"cd widget": self.tmp / "work/widget", "cd -": self.tmp / "work/widget"}.get(line) or next(
+                            (self.tmp / "cache/fork-workbench").glob("widget-*/sync")
+                        )
+                    else:
+                        done = subprocess.run(
+                            ["bash", "-c", line], cwd=cwd, env=self.env, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False, timeout=60,
+                        )
+                        self.assertEqual(done.returncode, 0, f"in step {step!r}: {line}\n{done.stdout}")
+                        output += done.stdout
+        self.assertIn("0 need work", output)
+        fork = self.tmp / "widget-fork"
+        self.assertEqual(self.git("tag", "-l", "v*", cwd=fork).split(), ["v1.0-fork.1", "v1.1-fork.1"])
+        released = self.git("show", "main:widget.py", "main:farewell.py", cwd=fork)
+        for part in ('"Gadget"', 'who or "you"', "def part"):
+            self.assertIn(part, released)
+        self.assertIn('"Gadget 2"', self.git("show", "integration:widget.py", cwd=fork))
 
 
 class RollbackTest(ForkCase):

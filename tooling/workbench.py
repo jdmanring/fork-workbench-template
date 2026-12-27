@@ -1561,6 +1561,7 @@ def init(args: argparse.Namespace) -> int:
         say(f"Created {names.develop}.")
     say("Gates: " + (", ".join(name for name, _ in gates) if gates else "none recognized; a sync refuses to run without one"))
     say(f"Next: git switch {names.integration}, review {CONFIG_NAME}, then python3 tooling/workbench.py gates")
+    say("Every step after that: step 3 onward in docs/fork/walkthrough.md")
     return 0
 
 

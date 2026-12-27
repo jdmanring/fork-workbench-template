@@ -8,6 +8,7 @@ This file is about the template itself. For work in a fork that uses it, see [do
 - A command MUST NOT change the user's checkout, except to move a branch that is checked out and has no conflicting changes.
 - A failure MUST end in a non-zero exit status and a message that names the next step.
 - Every change in behavior MUST come with a test that fails without it.
+- The commands and the output in `docs/fork/walkthrough.md` are run by `WalkthroughTest`. A comment in a block, such as `# edit widget.py`, stands for what the reader does, and the test has to know it.
 - `init` copies `docs/fork/`, the script and `sync-upstream.yml` into forks. Nothing else in this repository reaches them.
 
 ## Releases
@@ -19,7 +20,7 @@ This file is about the template itself. For work in a fork that uses it, see [do
 ## Checks
 
 ```bash
-python3 tooling/test_workbench.py                      # all tests, about 40 seconds
+python3 tooling/test_workbench.py                      # all tests, one to two minutes
 python3 tooling/test_workbench.py SyncTest             # one class
 python3 tooling/test_workbench.py SyncTest.test_abort  # one test
 ```

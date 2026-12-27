@@ -1,6 +1,8 @@
 # Runbook
 
-What to do about each message of `python3 tooling/workbench.py`. Every failure ends with exit status 1, and leaves `integration`, `develop` and `main` where they were unless noted.
+What to do about each message of `python3 tooling/workbench.py`. Search this page for words from the message. In the tables, `sync --continue` is short for `python3 tooling/workbench.py sync --continue`.
+
+Every failure ends with exit status 1, and leaves `integration`, `develop` and `main` where they were unless noted.
 
 ## A sync, build or release stopped
 
@@ -10,10 +12,13 @@ What to do about each message of `python3 tooling/workbench.py`. Every failure e
 | `gate X failed` and `also fails on unmodified upstream` | First rule out this machine: a missing package or tool fails on both sides too. Compare the two outputs, as a failure of the fork can hide among the others. If upstream is the cause, report it there. To go on meanwhile, commit a small fix in the worktree and use `--continue`, or `--abort` and use `sync --to <last good commit>`. |
 | `gate X failed` and `in the fork's own changes` | An upstream change broke the fork's code. Fix it in the worktree and use `--continue`. |
 | `upstream alone already fails at Y` | Fix or relax gate Y first. |
+| `checks what only the fork has` | The update brought back something that a gate of the fork rejects, such as upstream's name or address. Change the lines shown above the message in the worktree, commit, and use `--continue`. |
 | `changed tracked files` | The gate edits files, usually a lockfile. Use a command that only verifies. |
 | `made or checked out another commit` | The gate ran `git commit` or `git checkout`. Remove that from the command. |
 | `has commits that 'build' did not make` | Someone worked on `candidate`. Rename that branch, move the commits to patch branches, and build again. |
 | `this clone is shallow` | `git fetch --unshallow` |
+| `workbench.toml not found`, or Python `can't open file ... tooling/workbench.py` | You are on a branch without the workbench, such as a patch branch. `git switch develop` |
+| `branch 'main' does not exist` | [Release](guide.md#release) |
 | `no result within N s` | The gate hung, or needs a higher `timeout`. |
 | `this merge deletes N of M files` | Inspect the worktree. Continue with `--continue --allow-deletions`, or drop it with `--abort`. |
 | `rewrote its history` | Compare with `git log --oneline --left-right upstream-mirror...upstream/main`. If the commits marked `<` are yours, someone committed to the mirror: move them to a patch branch. Otherwise ask upstream why, then use `--allow-rewrite`. |

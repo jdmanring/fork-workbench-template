@@ -72,5 +72,5 @@ Tick a checklist item only after doing what it says. A draft is written before f
 | Several changes in one pull request | One branch per change |
 | No steps to reproduce or to test | Numbered steps from a cold start |
 | Wrong target branch | Read `CONTRIBUTING.md` |
-| Does not apply any more | `workbench check` after every sync |
-| Contains changes of the fork | `workbench check` reports them |
+| Does not apply any more | `check` after every sync |
+| Contains changes of the fork | `check` reports them |

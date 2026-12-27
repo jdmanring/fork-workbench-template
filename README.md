@@ -2,32 +2,36 @@
 
 Turn an upstream project into a fork that you can maintain and publish, without losing the way back.
 
-- **Take in upstream.** New commits are merged, checked by your own gates, and accepted only if they pass.
-- **Curate the changes.** Each change is a branch of its own, tested against the newest upstream and ready to be sent there.
-- **Publish the result.** `main` is upstream plus the changes you chose, tested as a whole and tagged. Once it has users, [bug reports come to you](docs/fork/guide.md#give-the-fork-its-own-identity) and not to upstream, under its name or your own.
+- **Take in upstream.** New commits are merged, checked by your own tests, and accepted only if they pass.
+- **Keep each change separate.** Each one is a branch of its own, tested against the newest upstream and ready to be sent there.
+- **Publish the result.** `main` is upstream plus the changes you chose, tested as a whole and tagged, under upstream's name or your own.
 
-One Python script does the work. It needs Python 3.11 and Git 2.38, installs nothing, and never switches the branch you have checked out.
+It is a method, written down step by step, and one Python script that does the error-prone parts. The script needs Python 3.11 and Git 2.38 and installs nothing.
 
-## The problem
+**[Start with the walkthrough.](docs/fork/walkthrough.md)** It goes from the first clone to a released fork that has taken in an update, with every command.
 
-Patches rot quietly. In one fork with 97 patch branches, 92 merged cleanly into upstream on the day of the last sync. After 1,260 more upstream commits, 21 did. A fork that only tests its merged branch does not notice this until someone tries to file one of those patches.
+## Set up a fork
 
-## Quick start
+The short version, for those who know the method. You need a full clone, not a shallow one.
 
 ```bash
 git clone https://github.com/jdmanring/fork-workbench-template
-cd <a clone of your fork>
-python3 ../fork-workbench-template/tooling/workbench.py init --upstream <url of the original project>
-
+cd <your clone of your fork>
+python3 ../fork-workbench-template/tooling/workbench.py init --upstream <address of the original project>
 git switch integration
-$EDITOR workbench.toml                  # review the gates that init suggested
-python3 tooling/workbench.py gates      # they must pass before the first sync
-python3 tooling/workbench.py sync
+# review the gates in workbench.toml, then
+python3 tooling/workbench.py gates
+git commit -am "Set the gates"
+git tag LKG-start
+git switch develop
+git merge integration
 ```
 
-`init` creates the branches `upstream-mirror`, `integration` and `develop`, and commits the script, its settings, a workflow and the documentation in `docs/fork/`. It leaves your existing branches alone, and stops if upstream already has a file by one of those names. In a fork that has these branches, it puts its files on `fork/workbench` for you to review.
+`init` creates the branches `upstream-mirror`, `integration` and `develop`, and commits the script, its settings, a workflow and the documentation in `docs/fork/`. Your existing branches stay as they are, so [bring in the changes](docs/fork/guide.md#bring-in-changes-you-already-have) that you already have on `main`. It stops if upstream has a file by one of those names. In a fork that has these branches, it puts its files on `fork/workbench` for you to review.
 
 ## How it works
+
+What upstream made, what makes the fork yours, and each of your changes stay on separate branches until they are put together and tested:
 
 ```
 upstream/main ──> upstream-mirror ──> [ merge + gates ] ──> integration ──> develop ──> [ merge + gates ] ──> main
@@ -66,6 +70,10 @@ A **gate** is a shell command from `workbench.toml`, such as a build or a test r
 | Upstream merged a patch as a squash or a rebase | `check` recognizes it by content and says that the branch can go. |
 | Upstream's test suite is hostile | In the scheduled workflow, the job that runs it has no token that can write. |
 
+## Why each change has its own branch
+
+Patches rot quietly. In one fork with 97 patch branches, 92 merged cleanly into upstream on the day of the last sync. After 1,260 more upstream commits, 21 did. A fork that only tests its merged branch does not notice this until someone tries to file one of those patches.
+
 ## When to use something else
 
 - To keep a fork identical to upstream, use the "Sync fork" button on GitHub or [wei/pull](https://github.com/wei/pull). Both need less setup.
@@ -80,13 +88,20 @@ A **gate** is a shell command from `workbench.toml`, such as a build or a test r
 - Gates run upstream's code. On your own machine it has your permissions, as with any build of upstream.
 - The workbench does not rename a project for you. It keeps a rename intact while upstream changes, and a gate shows where the old name comes back.
 - Windows is untested.
+- The scheduled workflow is tested by running its steps on local repositories. It has not yet run on GitHub in a real fork.
 
 ## Documentation
 
-- [docs/fork/guide.md](docs/fork/guide.md): branches, daily work, settings, scheduled sync
-- [docs/fork/filing-guide.md](docs/fork/filing-guide.md): writing issues and pull requests that upstream accepts
-- [docs/fork/runbook.md](docs/fork/runbook.md): what to do about each error message
-- [CONTRIBUTING.md](CONTRIBUTING.md): working on this template
+Everything in `docs/fork/` is copied into your fork.
+
+| Read | To |
+|---|---|
+| [Walkthrough](docs/fork/walkthrough.md) | Do everything once, in order |
+| [Guide](docs/fork/guide.md) | Do one task, or look up a setting |
+| [Runbook](docs/fork/runbook.md) | Understand an error message |
+| [Filing guide](docs/fork/filing-guide.md) | Write issues and pull requests that upstream accepts |
+| [Fork management](docs/fork/README.md) | See the rules on one page, for people and AI agents working in the fork |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Work on this template |
 
 ## License
 

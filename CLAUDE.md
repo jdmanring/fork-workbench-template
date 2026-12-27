@@ -41,10 +41,14 @@ Properties that a change must keep:
 
 `ForkCase` in `test_workbench.py` creates an upstream, a fork and an origin as real repositories, and every test runs the script as a subprocess. When adding a check to the script, break it on purpose once and see its test fail.
 
-`DocsTest` fails when a setting or command is missing from the documentation.
+`DocsTest` fails when a setting or command is missing from the documentation, or a link leads nowhere.
+
+`WalkthroughTest` runs every command of `docs/fork/walkthrough.md` in order and compares the output that the page shows.
 
 `WorkflowTest` runs the shell steps of `sync-upstream.yml` in local clones. It does not cover conditions, permissions, environments or the actions that the workflow uses.
 
 ## Documentation
 
-`docs/fork/` is written for the people working in a fork and `README.md` for someone choosing a tool. State requirements with MUST and NEVER, give the exact command for each action, use checklists for sequences, and leave out introductions and praise. Each fact belongs in one file: settings and workflow in `guide.md`, error messages in `runbook.md`, upstream etiquette in `filing-guide.md`.
+`docs/fork/` is written for the people working in a fork and `README.md` for someone choosing a tool. State requirements with MUST and NEVER, give the exact command for each action, use checklists for sequences, and leave out introductions and praise. Commands in a block MUST be complete, so that a reader or an agent can run them as they are.
+
+Each fact belongs in one file: the first time through in `walkthrough.md`, tasks and settings in `guide.md`, error messages in `runbook.md`, upstream etiquette in `filing-guide.md`. `docs/fork/README.md` is the page that an agent in a fork reads first: the rules, and where everything is.
