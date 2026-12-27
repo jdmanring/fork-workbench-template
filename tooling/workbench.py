@@ -927,6 +927,20 @@ class Workbench:
                 patch.problems.append(f"contains forbidden text: {', '.join(hits)}")
         return patch
 
+    def brought_in_by(self, patches: dict[str, str]) -> list[str]:
+        """The commits on integration itself that brought these patches, newest first. Empty if one is not found."""
+        mirror, integration = self.require(self.config.branches.mirror), self.require(self.config.branches.integration)
+        line = self.git.lines("rev-list", "--first-parent", integration, f"^{mirror}")
+        brought = set()
+        for commit in patches.values():
+            sources = [row[2:] for row in self.git.lines("cherry", commit, integration, mirror) if row.startswith("-")]
+            if self.git.is_ancestor(commit, integration):
+                sources.append(commit)
+            if not sources:
+                return []
+            brought.update(next(sha for sha in reversed(line) if self.git.is_ancestor(source, sha)) for source in sources)
+        return [sha for sha in line if sha in brought]
+
     def start_in_fork(self, commit: str) -> str | None:
         """Where the own commits of a patch branch begin, if it was started from integration or develop."""
         starts = []
@@ -976,8 +990,20 @@ class Workbench:
             warn(f"{name} contains commits of the fork, so upstream cannot take it. Somebody started it from {b.integration} or "
                  f"{b.develop}, or moved or merged it. To move its own commits back: {repair}")
         if found:
+            brought = self.brought_in_by({name: self.require(name) for name in found})
+            repair = f" docs/fork/guide.md, 'Take a patch out of {b.integration}'"
+            if brought:
+                renew = [self.renewal(name) for name in found if self.git.is_ancestor(self.require(name), integration)]
+                steps = [
+                    f"git switch {b.develop} && git merge --no-edit {b.integration}",
+                    f"git switch {b.integration} && git revert --no-edit -m 1 {' '.join(self.git.short(sha) for sha in brought)}",
+                    *([" && ".join(renew)] if renew else []),
+                    # 'ours' keeps the patches in develop, which the revert would otherwise take out there too.
+                    f"git switch {b.develop} && git merge --no-edit -s ours {b.integration}",
+                ]
+                repair = "".join(f"\n  {number}. {step}" for number, step in enumerate(steps, 1))
             warn(f"{', '.join(found)} is in {b.integration} too, so no build can leave it out. Somebody merged {b.develop} or "
-                 f"the patch there. To repair it: docs/fork/guide.md, 'Take a patch out of integration'")
+                 f"the patch there. To repair it, one step after the other:{repair}")
         if taken_back:
             warn(f"{b.integration} merged {', '.join(taken_back)} and took it out again. Git takes it for merged, so a build leaves it "
                  f"out. To renew it: {' && '.join(self.renewal(name) for name in taken_back)} && git switch {b.develop}")
@@ -1462,6 +1488,13 @@ class Workbench:
             staged = Staged(self, operation, target)
             if staged.exists():
                 say(f"a {operation} is waiting in {staged.path}")
+        # Agents run this command and skip the page that says it.
+        say("To change something, start a new branch for each job, before the first edit:")
+        say(f"  git switch -c fix/<name> {b.mirror}  # a bug fix or a feature")
+        if self.find(b.release):
+            say(f"  git switch -c hotfix/<name> {b.release}  # a fix for a version that is out, without what else is waiting")
+        say(f"  git switch -c fork/<name> {b.integration}  # what only this fork wants, such as its name and README")
+        say(f"How to go on from there: git show {b.develop}:docs/fork/README.md")
         return 0
 
 

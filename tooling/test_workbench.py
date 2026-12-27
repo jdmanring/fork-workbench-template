@@ -1218,6 +1218,60 @@ class RemoveTest(PatchCase):
         self.assertEqual(self.git("ls-tree", "--name-only", "main", "--", "thing.txt", "step0.txt", "keep-me.txt"), "keep-me.txt")
 
 
+class PatchInIntegrationTest(PatchCase):
+    """The printed steps take patches out of integration again, and leave develop as it is."""
+
+    def follow(self, output: str) -> None:
+        steps = re.findall(r"^  \d\. (.+)$", output, re.MULTILINE)
+        self.assertNotEqual(steps, [], output)
+        for step in steps:
+            done = subprocess.run(["bash", "-e", "-c", step], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+            self.assertEqual(done.returncode, 0, step + done.stdout + done.stderr)
+
+    def test_however_they_got_there(self) -> None:
+        ways = {
+            "picked": "git switch -q integration; git cherry-pick upstream-mirror..fix/a",
+            "merged": "git switch -q integration; git merge -q --no-ff --no-edit fix/a",
+            "develop merged": "git switch -q integration; git merge -q --no-ff --no-edit develop",
+            "forwarded to develop": "git switch -q integration; git merge -q --ff-only develop",
+        }
+        self.git("tag", "LKG-start", "integration")
+        self.git("branch", "start", "integration")
+        for taken in ("cherry-pick upstream-mirror..{0}", "merge -q --no-ff --no-edit {0}"):
+            for again in ("", "git switch -q develop; git merge -q --no-edit integration"):
+                for way, script in ways.items():
+                    with self.subTest(way, taken=taken, again=bool(again)):
+                        self.git("switch", "-q", "--detach", "start")
+                        for branch in ("integration", "develop"):
+                            self.git("branch", "-f", branch, "start")
+                        for branch in self.git("for-each-ref", "--format=%(refname:short)", "refs/heads/fix").split():
+                            self.git("branch", "-q", "-D", branch)
+                        self.git("switch", "-q", "develop")
+                        self.env["GIT_COMMITTER_DATE"] = "2026-01-01T00:00:00Z"
+                        self.patch("fix/a", {"a.txt": "x\n"}, commits=2)
+                        self.patch("fix/b", {"b.txt": "x\n"})
+                        del self.env["GIT_COMMITTER_DATE"]
+                        self.git("switch", "-q", "integration")
+                        self.commit({"README.md": "the fork's own\n"}, "fork-only work")
+                        for name in ("fix/a", "fix/b"):
+                            done = subprocess.run(["bash", "-e", "-c", f"git switch -q develop; git {taken.format(name)}"], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+                            self.assertEqual(done.returncode, 0, done.stderr)
+                        self.git("merge", "-q", "--no-edit", "integration")
+                        done = subprocess.run(["bash", "-e", "-c", f"{script}; {again or ':'}"], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+                        self.assertEqual(done.returncode, 0, done.stderr)
+                        self.git("switch", "-q", "develop")
+                        before = self.git("rev-parse", "develop^{tree}")
+                        output = self.ok("status")
+                        self.assertIn("in integration too", output)
+                        self.follow(output)
+                        self.assertNotIn("warning:", self.ok("status"))
+                        self.assertEqual(self.git("rev-parse", "develop^{tree}"), before)
+                        files = self.git("ls-tree", "--name-only", "integration").split()
+                        self.assertNotIn("a.txt", files)
+                        self.assertEqual(self.show("integration:README.md"), "the fork's own")
+                        self.assertIn("develop has the same content", self.ok("build"))
+
+
 class OwnConflictTest(PatchCase):
     """A patch conflicts with something that the fork itself changed on integration."""
 
@@ -2403,6 +2457,12 @@ class RollbackTest(ForkCase):
 
 
 class StatusTest(ForkCase):
+    def test_it_says_where_each_kind_of_change_starts(self) -> None:
+        """Agents run this and skip the page that says so."""
+        output = self.ok("status")
+        for start in ("fix/<name> upstream-mirror", "hotfix/<name> main", "fork/<name> integration"):
+            self.assertIn(f"git switch -c {start}", output)
+
     def test_counts(self) -> None:
         self.upstream({"app.txt": "2\n"})
         self.git("fetch", "-q", "upstream")

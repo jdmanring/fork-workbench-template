@@ -64,7 +64,7 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 
 | Message | Do this |
 |---|---|
-| `is in integration too` | Somebody merged `develop` or a patch into `integration`. [Take a patch out of integration](guide.md#take-a-patch-out-of-integration) |
+| `is in integration too` | Somebody merged `develop` or a patch into `integration`. Do the numbered steps. `develop` keeps the patch. For more: [Take a patch out of integration](guide.md#take-a-patch-out-of-integration) |
 | `merged ... and took it out again` | Git takes this patch for merged, so no build adds it. Run the command at the end of the message. If the branch is on GitHub: `git push --force-with-lease origin fix/thing` |
 | `the fork lost its own text in` | A conflict was settled with upstream's text alone. The message shows the lines that the fork had there. Put back what is still wanted, as [fork-only work](guide.md#do-fork-only-work), before you release |
 | `in no patch branch and not on integration` | Somebody made a change on `develop` itself. Nothing is lost yet. Do the numbered steps, with a name and a message of your own. If a file holds more than one change, see [Move work out of develop](guide.md#move-work-out-of-develop) |
