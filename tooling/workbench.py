@@ -271,6 +271,11 @@ class Git:
         tree, *conflicts = [part for part in result.stdout.split("\0") if part]
         return tree, conflicts
 
+    def commit_tree(self, tree: str, *parents: str) -> str:
+        """A commit that no branch has, to compare with."""
+        identity = ("-c", "user.name=workbench", "-c", "user.email=workbench@localhost", "-c", "commit.gpgSign=false")
+        return self.out(*identity, "commit-tree", tree, *(part for p in parents for part in ("-p", p)), "-m", "compare")
+
     def unmerged(self) -> list[str]:
         return self.paths("diff", "--name-only", "--diff-filter=U", "-z")
 
@@ -884,7 +889,11 @@ class Workbench:
         integration = self.find(self.config.branches.integration)
         if integration:
             foreign = git.count(commit, f"^{upstream}") - git.count(commit, f"^{upstream}", f"^{integration}")
-            if self.adds_nothing(integration, commit):
+            if self.taken_back(integration, commit):
+                patch.problems.append(
+                    f"{self.config.branches.integration} merged it and took it out again, so no build adds it: {self.renewal(branch)}"
+                )
+            elif self.adds_nothing(integration, commit):
                 patch.problems.append(f"is in {self.config.branches.integration} too")
             elif foreign:
                 patch.problems.append(f"contains {plural(foreign, 'commit')} of fork history")
@@ -914,16 +923,21 @@ class Workbench:
         if mirror is None or integration is None:
             return
         own = set(self.git.paths("diff", "--name-only", "-z", mirror, integration))
-        found = []
+        found, taken_back = [], []
         with contextlib.suppress(WorkbenchError):  # A wrong order is an error of build, not of this.
             for name, commit in self.patch_branches().items():
                 with contextlib.suppress(WorkbenchError):  # No common history.
                     files = self.git.paths("diff", "--name-only", "-z", f"{mirror}...{commit}")
                     if files and own.issuperset(files) and self.adds_nothing(integration, commit):
                         found.append(name)
+                    elif self.taken_back(integration, commit):
+                        taken_back.append(name)
         if found:
             warn(f"{', '.join(found)} is in {b.integration} too, so no build can leave it out. Somebody merged {b.develop} or "
                  f"the patch there. To repair it: docs/fork/guide.md, 'Take a patch out of integration'")
+        if taken_back:
+            warn(f"{b.integration} merged {', '.join(taken_back)} and took it out again. Git takes it for merged, so a build leaves it "
+                 f"out. To renew it: {' && '.join(self.renewal(name) for name in taken_back)} && git switch {b.develop}")
 
     def warn_of_strays(self) -> None:
         """Compare develop with integration plus the patches that it has taken, without a checkout."""
@@ -938,15 +952,14 @@ class Workbench:
             for commit in self.patch_branches().values():
                 with contextlib.suppress(WorkbenchError):  # No common history.
                     state = self.in_develop(commit)
+                    if self.taken_back(integration, commit):
+                        commit = self.as_new(commit)
                     tree, conflicts = self.git.merge_tree(built, commit)
                     if state == "differs" or (state == "yes" and conflicts):
                         # Somebody has settled this by hand in develop, so any content can be right.
                         unknown.update(self.git.paths("diff", "--name-only", "-z", f"{mirror}...{commit}"))
                     elif state == "yes":
-                        built = self.git.out(
-                            "-c", "user.name=workbench", "-c", "user.email=workbench@localhost",
-                            "commit-tree", tree, "-p", built, "-p", commit, "-m", "compare",
-                        )
+                        built = self.git.commit_tree(tree, built, commit)
         strays = [path for path in self.git.paths("diff", "--name-only", "-z", built, current) if path not in unknown]
         if strays:
             more = f" and {len(strays) - 5} more" if len(strays) > 5 else ""
@@ -978,7 +991,24 @@ class Workbench:
     def adds_nothing(self, target: str, commit: str) -> bool:
         """Whether merging the commit would leave the content of the target as it is."""
         tree, conflicts = self.git.merge_tree(target, commit)
-        return not conflicts and tree == self.git.out("rev-parse", f"{target}^{{tree}}")
+        same = not conflicts and tree == self.git.out("rev-parse", f"{target}^{{tree}}")
+        return same and not self.taken_back(target, commit)
+
+    def as_new(self, commit: str) -> str:
+        """The change of a patch branch as one commit that nobody has merged yet."""
+        mirror = self.find(self.config.branches.mirror) or self.config.upstream_ref
+        base = self.git.out("merge-base", mirror, commit)
+        return self.git.commit_tree(f"{commit}^{{tree}}", base)
+
+    def taken_back(self, target: str, commit: str) -> bool:
+        """Whether the target merged the commit and then reverted it. Git will not merge it again."""
+        if not self.git.is_ancestor(commit, target):
+            return False
+        tree, conflicts = self.git.merge_tree(target, self.as_new(commit))
+        return not conflicts and tree != self.git.out("rev-parse", f"{target}^{{tree}}")
+
+    def renewal(self, name: str) -> str:
+        return f"git rebase --force-rebase {self.config.branches.mirror} {name}"
 
     def in_develop(self, commit: str) -> str:
         develop = self.find(self.config.branches.develop)
@@ -1081,6 +1111,10 @@ class Workbench:
         staged.start(base)
         try:
             for name, commit in self.patch_branches().items():
+                if self.taken_back(base, commit):
+                    left_out.append(name)
+                    say(f"  LEFT OUT: {name}, {b.integration} merged it and took it out again. Renew it: {self.renewal(name)}")
+                    continue
                 if self.git.is_ancestor(commit, staged.tree.out("rev-parse", "HEAD")):
                     say(f"  has nothing to add: {name}")
                     continue
@@ -1114,7 +1148,7 @@ class Workbench:
         say(f"{b.candidate} is now {self.git.short(head)}: {b.integration} plus {len(merged)} patches ({report.summary()})")
         self.report_drift(head)
         if left_out:
-            warn(f"left out because of conflicts: {', '.join(left_out)}")
+            warn(f"the build is incomplete, these patches were left out: {', '.join(left_out)}")
         return 1 if left_out else 0
 
     def conflict_cause(self, base: str, commit: str, merged: Sequence[tuple[str, str, str]]) -> str:
@@ -1250,6 +1284,18 @@ class Workbench:
                 )
             chosen = min(earlier, key=lambda pair: self.git.count(current, f"^{pair[1]}"))
         tag, target = chosen
+        develop = self.find(self.config.branches.develop)
+        merges = [
+            row.split() for row in self.git.lines("rev-list", "--first-parent", "--merges", "--parents", current, f"^{target}")
+        ]
+        updates = [m[0] for m in merges if any(self.git.is_ancestor(m[2], copy) for copy in copies)]
+        if develop and any(self.git.is_ancestor(merge, develop) for merge in updates):
+            hashes = " ".join(self.git.short(merge) for merge in updates)
+            raise WorkbenchError(
+                f"{self.config.branches.develop} has this update already, so moving {name} back would not undo it. Revert it instead:\n"
+                f"  1. git switch {name} && git revert --no-edit -m 1 {hashes}\n"
+                f"  2. git switch {self.config.branches.develop} && git merge --no-edit {name}"
+            )
         say(f"{name}: {self.git.out('log', '-1', '--format=%h %s', current)}")
         say(f"  to {tag}: {self.git.out('log', '-1', '--format=%h %s', target)}")
         say(f"  removes {plural(self.git.count(current, f'^{target}'), 'commit')}")

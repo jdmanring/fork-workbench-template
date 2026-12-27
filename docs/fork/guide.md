@@ -7,6 +7,7 @@ Every task in a fork that uses the workbench, and every setting. New here? Do th
 | Decide where a change belongs | [Branches](#branches) |
 | Change something | [Make a patch](#make-a-patch), [Do fork-only work](#do-fork-only-work) |
 | Repair a commit made on the wrong branch | [Move work out of develop](#move-work-out-of-develop), [Take a patch out of integration](#take-a-patch-out-of-integration) |
+| Make a change that needs one of my other changes | [A patch that builds on another](#a-patch-that-builds-on-another) |
 | Bring in changes from before the workbench | [Bring in changes you already have](#bring-in-changes-you-already-have) |
 | Get what is new upstream | [Take new upstream commits](#take-new-upstream-commits), [Undo a sync](#undo-a-sync) |
 | Keep my patches working | [Keep patches applicable](#keep-patches-applicable), [Rebuild from the patches](#rebuild-from-the-patches) |
@@ -82,6 +83,25 @@ The script and its settings are on `integration`, `develop` and, after the first
 
 Keep the branch. It is the source of the patch until upstream has it.
 
+### A patch that builds on another
+
+Start it from that patch, and take only its own commits into `develop`:
+
+```bash
+git switch -c fix/second fix/first
+# edit, 'git add' new files, then
+git commit -am "Describe the change"
+git switch develop
+git cherry-pick fix/first..fix/second
+```
+
+`check` counts the commits of both for `fix/second`. Keep both branches: upstream gets `fix/first` first. To bring them up to date with upstream, rebase the last one, which moves the others along:
+
+```bash
+git rebase --update-refs upstream/main fix/second
+git switch develop
+```
+
 ## Do fork-only work
 
 Start the branch from `integration`, NEVER from `develop`. A sync keeps the version of protected files that is on `integration`, and a commit made on `develop` alone is lost in the next rebuild:
@@ -128,7 +148,19 @@ If one file has both, or a line of another patch, take out what does not belong 
 
 ## Bring in changes you already have
 
-`init` leaves your own commits where they were, usually on `main`. Nothing builds or tests them until they are in a branch of the workbench. List them:
+`init` leaves your own commits where they were. Nothing builds or tests them until they are in a branch of the workbench.
+
+**On a branch of its own, started from upstream:** `git log --oneline upstream-mirror..origin/<branch>` lists only commits of this change. Give the branch a name that `build` looks at, and take it into `develop`:
+
+```bash
+git branch --no-track fix/thing origin/<branch>
+git switch develop
+git cherry-pick upstream-mirror..fix/thing
+```
+
+If it builds on another branch of yours, see [A patch that builds on another](#a-patch-that-builds-on-another).
+
+**On `main`, all together.** List them:
 
 ```bash
 git log --oneline --no-merges upstream-mirror..main
@@ -180,17 +212,37 @@ If `git merge --no-edit integration` stops with `CONFLICT`, upstream changed the
 
 ## Undo a sync
 
+Find the merge of the update in the list, and revert it. This works also when `develop` has it, or when it is published:
+
+```bash
+git log --oneline --first-parent --merges --grep="^Merge upstream" integration
+git switch integration
+git revert --no-edit -m 1 <merge>
+git switch develop
+git merge --no-edit integration
+python3 tooling/workbench.py gates develop
+```
+
+If only one commit of upstream is unwanted, revert that one: `git revert --no-edit <commit>`, without `-m 1`. If a command stops with `CONFLICT`, [resolve it](runbook.md#git-refused).
+
+Record the difference in [changes-from-upstream.md](changes-from-upstream.md). Later syncs bring what is new after that, and leave the reverted part out. To take it back in, revert the revert:
+
+```bash
+git switch integration
+git revert --no-edit <revert>
+git switch develop
+git merge --no-edit integration
+```
+
+When the sync has only just finished, and `integration` is neither merged into `develop` nor published, it can also be removed without a trace:
+
 ```bash
 python3 tooling/workbench.py rollback            # undo the newest sync
 python3 tooling/workbench.py rollback --list
 python3 tooling/workbench.py rollback --tag LKG-20260803-203600
 ```
 
-`integration` returns to the nearest LKG tag from before that sync. Your own commits since then are removed too, and the output has the command that brings them back.
-
-The next sync merges the same upstream commits again. Add a gate that catches the problem before that, or use `--to`.
-
-If the sync is already published or merged into `develop`, see [A bad sync was promoted](runbook.md#a-bad-sync-was-promoted).
+`integration` returns to the nearest LKG tag from before that sync. Your own commits since then are removed too, and the output has the command that brings them back. The next sync merges the same upstream commits again. Add a gate that catches the problem before that, or use `--to`.
 
 ## Keep patches applicable
 
@@ -205,6 +257,7 @@ If the sync is already published or merged into `develop`, see [A bad sync was p
 | `N of M commits already upstream` | The same rebase drops them |
 | `contains commits of fork history` | It was started from the wrong branch. Start again from `upstream-mirror` and cherry-pick the commits that belong to the patch |
 | `is in integration too` | Someone merged `develop` or the patch into `integration`, so no rebuild can leave the patch out. [Take it out](#take-a-patch-out-of-integration) |
+| `merged it and took it out again` | Run the command that the note gives, then `git switch develop` |
 | `more than N commits` | Split the patch, or squash it |
 | `changes protected files` | Take that part out; it is fork-only work |
 | `contains forbidden text` | Remove the user name, path or other pattern named, from the commit message as well |
@@ -213,14 +266,21 @@ After rebasing a patch, `develop` still has the old version of it. `build` shows
 
 ### Take a patch out of integration
 
-Find its commits in `integration`, revert them there, and give `develop` the patch again:
+Find its commits in `integration`, revert them there, and renew the patch. Without the renewal, Git takes the patch for merged and never adds it again:
 
 ```bash
 git log --oneline --no-merges upstream-mirror..integration
 git switch integration
 git revert --no-edit <commit>
+git rebase --force-rebase upstream-mirror fix/thing
 git switch develop
 git merge --no-edit integration
+python3 tooling/workbench.py check fix/thing
+```
+
+If the column "In develop" says `no`, the revert has reached `develop` too. Give it the patch again:
+
+```bash
 git cherry-pick upstream-mirror..fix/thing
 ```
 
@@ -305,6 +365,8 @@ git cherry-pick v1.4..hotfix/thing    # v1.4 is the release that the hotfix star
 git switch develop
 git cherry-pick upstream-mirror..fix/thing
 ```
+
+If a `git cherry-pick` stops with `CONFLICT`, the code has changed since that release. [Resolve it](runbook.md#git-refused).
 
 ## Give the fork its own identity
 

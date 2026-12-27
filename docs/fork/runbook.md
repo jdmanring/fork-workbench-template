@@ -38,7 +38,7 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 | The gate itself is wrong | `sync --abort`, correct `workbench.toml` on `integration`, commit, and start again. A repair in the waiting folder does not change the gates |
 | `candidate was not touched` | A build failed. The `RESULT` line names the patch that causes it. Repair it in its own branch, and build again |
 | `conflicts in ... Resolve and commit in` | From `build --resolve`. Resolve and commit in the folder named, then run `build` again |
-| `left out because of conflicts` | `candidate` was made without these patches. [Rebuild from the patches](guide.md#rebuild-from-the-patches) has three ways to get them in |
+| `the build is incomplete, these patches were left out` | `candidate` was made without them. The line `LEFT OUT` above says why. For a conflict, [Rebuild from the patches](guide.md#rebuild-from-the-patches) has three ways to get them in |
 | `changed tracked files` | The gate edits files, usually a lockfile. Use a command that only verifies. |
 | `made or checked out another commit` | The gate ran `git commit` or `git checkout`. Remove that from the command. |
 | `no result within N s` | The gate hung, or needs a higher `timeout`. |
@@ -64,6 +64,7 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 | Message | Do this |
 |---|---|
 | `is in integration too` | Somebody merged `develop` or a patch into `integration`. [Take a patch out of integration](guide.md#take-a-patch-out-of-integration) |
+| `merged ... and took it out again` | Git takes this patch for merged, so no build adds it. Run the command at the end of the message. If the branch is on GitHub: `git push --force-with-lease origin fix/thing` |
 | `the fork lost its own text in` | A conflict was settled with upstream's text alone. The message shows the lines that the fork had there. Put back what is still wanted, as [fork-only work](guide.md#do-fork-only-work), before you release |
 | `in no patch branch and not on integration` | Somebody made a change on `develop` itself. Nothing is lost yet. [Move work out of develop](guide.md#move-work-out-of-develop) |
 | `no LKG tag was made` | A gate was skipped, so `rollback` cannot return to this state. Run `gates integration`. If it passes, tag the state: `git tag LKG-<name> integration` |
@@ -82,6 +83,7 @@ What `check` writes in the column Notes is explained in [Keep patches applicable
 | `tag ... already exists; choose another one` | Name a new tag: `release --tag v1.4.1` |
 | `and it was not pushed, because there was nothing to merge` | The release was made before, without `--push`. Push it with the command shown |
 | `there is no tag`, `is not in the history of` | `rollback --list` shows the tags that a rollback can go to |
+| `develop has this update already` | `rollback` is only for an update that has gone nowhere yet. Do the numbered steps, see [Undo a sync](guide.md#undo-a-sync) |
 | `no LKG tag is older` | This would undo the first sync. The message has the commands |
 | `add --yes to confirm` | A rollback asks for confirmation, which needs a terminal. Read what it is about to remove, then repeat it with `--yes` |
 
@@ -145,17 +147,6 @@ git push --force-with-lease origin upstream-mirror
 The issue closes itself after the next run that succeeds.
 
 If no runs appear at all, check that `UPSTREAM_URL` is set, that the default branch has the workflow file, and that GitHub has not disabled the workflow after 60 days without activity.
-
-## A bad sync was promoted
-
-```bash
-python3 tooling/workbench.py rollback
-git push --force-with-lease origin integration
-```
-
-If it is already merged into `develop`, revert the merge there: `git revert --no-edit -m 1 <merge commit>`. Before you merge `integration` again, revert that revert with `git revert --no-edit <its commit>`, or Git will treat the reverted commits as already merged.
-
-Add a gate that detects the problem before the next sync.
 
 ## The waiting folder is broken or gone
 

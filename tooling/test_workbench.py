@@ -1141,7 +1141,7 @@ class ByHandTest(PatchCase):
         self.ok("sync")
         self.git("switch", "-q", "develop")
         self.git("merge", "-q", "integration")
-        self.ok("rollback", "--yes")
+        self.git("branch", "-f", "integration", "LKG-start")  # By hand, as rollback refuses this.
         self.commit({"mine.txt": "x\n"}, "more work")
         self.assertNotIn("without sync", self.ok("release", "--tag", "v1"))
 
@@ -1248,6 +1248,167 @@ class PipeTest(ForkCase):
             done = subprocess.run([sys.executable, str(TOOL), "sync"], cwd=self.fork, env=self.env, stdout=closed, stderr=subprocess.PIPE, text=True, check=False)
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         self.assertEqual(self.show("integration:u.txt"), "x")
+
+
+class TakenBackTest(PatchCase):
+    """Git takes a patch that was merged and then reverted for merged, and never adds it again."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.env["GIT_COMMITTER_DATE"] = "2026-01-01T00:00:00Z"  # A renewal in the same second would give the same commit.
+        self.patch("fix/thing", {"thing.txt": "x\n"})
+        del self.env["GIT_COMMITTER_DATE"]
+        self.git("switch", "-q", "develop")
+        self.git("cherry-pick", "upstream-mirror..fix/thing")
+
+    def take_out(self, upto: str) -> None:
+        """Run the recipe of the guide, up to the line that starts with this."""
+        guide = (TOOL.parents[1] / "docs/fork/guide.md").read_text(encoding="utf-8")
+        recipe, again = (block.split("```")[0] for block in guide[guide.index("### Take a patch out of integration"):].split("```bash\n")[1:3])
+        found = self.git("log", "--format=%h", "--no-merges", "--grep=patch fix/thing", "upstream-mirror..integration")
+        recipe = recipe.replace("<commit>", found).replace("python3 tooling/workbench.py", f"'{sys.executable}' '{TOOL}'")
+        self.shell(recipe[:recipe.index(upto)] if upto else recipe)
+        if not upto and self.checked()["fix/thing"]["in_develop"] == "no":
+            self.shell(again)
+
+    def shell(self, script: str) -> None:
+        done = subprocess.run(["bash", "-e", "-c", script], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def merge(self, name: str) -> None:
+        self.git("switch", "-q", "integration")
+        self.git("merge", "-q", "--no-edit", "--no-ff", name)
+        self.git("switch", "-q", "develop")
+
+    def test_a_patch_that_was_taken_out_is_not_lost_in_silence(self) -> None:
+        self.merge("fix/thing")
+        self.take_out("git rebase")
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--no-edit", "integration")
+        output = self.fails("build")
+        self.assertIn("LEFT OUT: fix/thing", output)
+        self.assertIn("git rebase --force-rebase upstream-mirror fix/thing", output)
+        self.assertIn("git rebase --force-rebase upstream-mirror fix/thing", self.ok("status"))
+        self.assertIn("integration merged it and took it out again", "; ".join(self.checked()["fix/thing"]["problems"]))
+
+    def take_out_and_keep(self, name: str, spread: bool) -> None:
+        self.merge(name)
+        if spread:
+            self.git("merge", "-q", "--no-edit", "integration")
+        self.assertIn("in integration too", self.ok("status"))
+        self.take_out("")
+        self.assertNotIn("warning:", self.ok("status"))
+        self.assertEqual(self.git("ls-tree", "--name-only", "integration", "--", "thing.txt"), "")
+        self.assertIn("develop has the same content", self.ok("build"))
+        self.assertEqual(self.show("candidate:thing.txt"), "x")
+
+    def test_the_guide_takes_a_merged_patch_out_and_keeps_it(self) -> None:
+        self.take_out_and_keep("fix/thing", spread=False)
+
+    def test_the_guide_takes_a_patch_out_that_came_back_to_develop(self) -> None:
+        self.take_out_and_keep("fix/thing", spread=True)
+
+    def test_the_guide_takes_a_patch_out_that_came_with_develop(self) -> None:
+        self.take_out_and_keep("develop", spread=False)
+
+    def test_a_patch_that_develop_merged_and_reverted_is_not_in_develop(self) -> None:
+        self.patch("fix/merged", {"merged.txt": "x\n"})
+        self.git("merge", "-q", "--no-edit", "--no-ff", "fix/merged")
+        self.assertEqual(self.checked()["fix/merged"]["in_develop"], "yes")
+        self.git("revert", "--no-edit", "-m", "1", "HEAD")
+        self.assertEqual(self.checked()["fix/merged"]["in_develop"], "no")
+
+
+class UndoTest(PatchCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.git("branch", "-f", "main", "upstream-mirror")
+        self.git("tag", "LKG-start", "integration")
+        self.patch("fix/a", {"a.txt": "x\n"})
+        self.upstream({"bad.txt": "x\n"})
+        self.git("switch", "-q", "develop")
+        self.git("cherry-pick", "upstream-mirror..fix/a")
+        self.ok("sync")
+
+    def files(self, branch: str) -> list[str]:
+        return self.git("ls-tree", "--name-only", branch, "--", "bad.txt", "later.txt").split()
+
+    def recipes(self) -> list[str]:
+        guide = (TOOL.parents[1] / "docs/fork/guide.md").read_text(encoding="utf-8")
+        blocks = guide[guide.index("## Undo a sync"):guide.index("## Keep patches applicable")].split("```bash\n")[1:]
+        return [block.split("```")[0].replace("python3 tooling/workbench.py", f"'{sys.executable}' '{TOOL}'") for block in blocks]
+
+    def run_recipe(self, text: str, **values: str) -> None:
+        for name, value in values.items():
+            self.assertIn(f"<{name}>", text)
+            text = text.replace(f"<{name}>", value)
+        done = subprocess.run(["bash", "-e", "-c", text], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_the_guide_undoes_an_update_that_develop_has_and_takes_it_back(self) -> None:
+        self.git("merge", "-q", "--no-edit", "integration")
+        undo, again, _ = self.recipes()
+        self.run_recipe(undo, merge=self.sha("integration"))
+        undone = self.sha("integration")
+        self.assertEqual(self.files("develop"), [])
+        # The next update comes in, and the bad one stays out.
+        self.upstream({"later.txt": "x\n"})
+        self.assertNotIn("warning:", self.ok("sync"))
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.assertEqual(self.files("develop"), ["later.txt"])
+        self.assertNotIn("warning:", self.ok("release", "--tag", "v1"))
+        self.run_recipe(again, revert=undone)
+        self.assertEqual(self.files("develop"), ["bad.txt", "later.txt"])
+
+    def test_rollback_refuses_when_develop_has_the_update(self) -> None:
+        self.git("merge", "-q", "--no-edit", "integration")
+        before, merge = self.sha("integration"), self.sha("integration")
+        output = self.fails("rollback", "--yes")
+        self.assertIn("develop has this update already", output)
+        steps = re.findall(r"^  \d\. (.+)$", output, re.MULTILINE)
+        self.assertEqual(self.sha("integration"), before)
+        self.run_recipe("\n".join(steps))
+        self.assertNotEqual(self.sha("integration"), merge)
+        self.assertEqual((self.files("integration"), self.files("develop")), ([], []))
+
+    def test_rollback_still_undoes_an_update_that_develop_lacks(self) -> None:
+        self.ok("rollback", "--yes")
+        self.assertEqual(self.files("integration"), [])
+
+
+class StackTest(PatchCase):
+    def recipe(self, heading: str, number: int = 0) -> str:
+        guide = (TOOL.parents[1] / "docs/fork/guide.md").read_text(encoding="utf-8")
+        block = guide[guide.index(heading):].split("```bash\n")[number + 1].split("```")[0]
+        return block.replace("python3 tooling/workbench.py", f"'{sys.executable}' '{TOOL}'")
+
+    def shell(self, script: str) -> None:
+        done = subprocess.run(["bash", "-e", "-c", script], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_patches_that_build_on_each_other_as_the_guide_says(self) -> None:
+        self.patch("fix/first", {"first.txt": "x\n"})
+        self.git("switch", "-q", "develop")
+        self.git("cherry-pick", "upstream-mirror..fix/first")
+        heading = "### A patch that builds on another"
+        self.shell(self.recipe(heading).replace("# edit, 'git add' new files, then", "echo x > second.txt; git add second.txt"))
+        self.assertIn("develop has the same content", self.ok("build"))
+        self.upstream({"later.txt": "x\n"})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.shell(self.recipe(heading, 1))
+        self.assertTrue(self.git("merge-base", "--is-ancestor", "fix/first", "fix/second") == "")
+        self.assertEqual(self.git("log", "--format=%s", "upstream/main..fix/first"), "patch fix/first")
+        self.assertIn("develop has the same content", self.ok("build"))
+
+    def test_a_change_that_has_a_branch_already_as_the_guide_says(self) -> None:
+        self.patch("old-name", {"old.txt": "x\n"}, commits=2)
+        self.git("push", "-q", "origin", "old-name")
+        self.git("branch", "-D", "old-name")
+        self.git("fetch", "-q", "origin")
+        self.shell(self.recipe("**On a branch of its own").replace("<branch>", "old-name"))
+        self.assertIn("develop has the same content", self.ok("build"))
+        self.assertEqual(self.checked()["fix/thing"]["in_develop"], "yes")
 
 
 class HotfixTest(PatchCase):

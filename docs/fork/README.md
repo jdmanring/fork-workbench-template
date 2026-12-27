@@ -12,7 +12,7 @@ Several jobs? Do them one at a time, each on a **new branch of its own**, and co
 | Change the fork's own name, README, settings or this directory, or correct a typo there | `git switch -c fork/thing integration` | [Do fork-only work](guide.md#do-fork-only-work) |
 | Bring in what is new upstream, update, merge upstream | `python3 tooling/workbench.py sync` | [Take new upstream commits](guide.md#take-new-upstream-commits) |
 | Take out, drop or undo one of our changes | `git log --oneline --no-merges integration..develop` | [Remove a patch from the fork](guide.md#remove-a-patch-from-the-fork) |
-| Undo an update from upstream | `python3 tooling/workbench.py rollback --list` | [Undo a sync](guide.md#undo-a-sync) |
+| Undo an update from upstream | `git log --oneline --first-parent --merges integration` | [Undo a sync](guide.md#undo-a-sync) |
 | Release, publish | `python3 tooling/workbench.py build` | [Release](guide.md#release) |
 | Send a change to upstream | `python3 tooling/workbench.py check --ready fix/thing` | [Filing guide](filing-guide.md) |
 | Deal with an error or a warning | `python3 tooling/workbench.py status` | [Runbook](runbook.md) |
@@ -26,7 +26,8 @@ Several jobs? Do them one at a time, each on a **new branch of its own**, and co
 3. **Hands off.** NEVER commit to `upstream-mirror`, `candidate`, `workbench/*` or `main`. The script moves them. The one exception is a [hotfix](guide.md#release) on `main`.
 4. **Where you stand.** A patch branch has neither the script nor these pages, because upstream does not have them. Run `git switch develop` to use the script. To read a page from any branch: `git show develop:docs/fork/guide.md`.
 5. **Finished means exit status 0 and no `warning:`.** If the last lines of the output are numbered steps, do them as they are. Otherwise search the [runbook](runbook.md) for the message.
-6. **Gates.** A gate is a test that must pass before a branch moves. NEVER weaken or skip one to get past it. Repair the cause.
+6. **Prove it.** Before you say that a job is done, run `git switch develop` and `python3 tooling/workbench.py status`, and copy its output into your report. After a release, `develop -> main` MUST say `0 commits waiting`, and `git tag --points-at main` MUST name the release. NEVER report a step that you did not run.
+7. **Gates.** A gate is a test that must pass before a branch moves. NEVER weaken or skip one to get past it. Repair the cause.
 
 An AI agent MUST NOT do these unless a person asked for that very step: open an issue or pull request upstream, push, release, roll back, force a push, or use `--allow-rewrite`, `--allow-deletions` or `--skip`.
 
@@ -53,5 +54,7 @@ This is a fork, and each kind of change belongs on another branch.
 Before you edit a file, run: git show develop:docs/fork/README.md
 Find each job in its table, and run the command given there first.
 ```
+
+Do not take the word of an agent for its work. Agents have reported releases that did not exist. Rule 6 has the commands that show it, and `git log --graph --oneline --all` shows where each commit went.
 
 The [license](LICENSE) in this directory covers the workbench: `tooling/workbench.py`, `.github/workflows/sync-upstream.yml` and the documentation here. It does not change the license of the project, or of your patches.

@@ -272,7 +272,7 @@ A failed gate is repaired in the same way. To drop the update instead, run `pyth
 
 **`git merge --no-edit integration` stops in `develop`.** It is the same patch, meeting the same change. The runbook has the commands, under [Git refused](runbook.md#git-refused).
 
-**The update turns out to be bad later.** `python3 tooling/workbench.py rollback` returns `integration` to the state before it.
+**The update turns out to be bad later.** The guide says how to [undo it](guide.md#undo-a-sync), also after a release.
 
 The [runbook](runbook.md) has an entry for each message.
 
