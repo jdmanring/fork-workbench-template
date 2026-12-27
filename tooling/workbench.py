@@ -1193,13 +1193,27 @@ def merge_commit(tree: Git, base: str, source: str, message: str, protected: Seq
         elif line.startswith("Path updated:"):
             say(line)
     for path in protected:
-        tree.run("rm", "-r", "-f", "--quiet", "--ignore-unmatch", "--", path)
+        tree.run("rm", "-r", "-f", "--quiet", "--ignore-unmatch", "--", path, quiet_hooks=True)
         if tree.paths("ls-tree", "-r", "--name-only", "-z", base, "--", path):
-            tree.run("checkout", "--quiet", base, "--", path)
+            tree.run("checkout", "--quiet", base, "--", path, quiet_hooks=True)
+    if protected:
+        drop_case_variants(tree, base, protected)
     conflicts = tree.unmerged()
     if not conflicts:
         tree.run("commit", "--quiet", "--allow-empty", "-m", message, quiet_hooks=True)
     return conflicts
+
+
+def drop_case_variants(tree: Git, base: str, protected: Sequence[str]) -> None:
+    """Where the file system ignores case, as on macOS, Tooling/Workbench.py from upstream is the
+    same file as the protected tooling/workbench.py, and a checkout may leave either one there."""
+    names = [str(PurePosixPath(path)).casefold() for path in protected]
+    ours = set(tree.paths("ls-tree", "-r", "--name-only", "-z", base))
+    for path in sorted(set(tree.paths("ls-files", "-z")) - ours):
+        folded = path.casefold()
+        if any(folded == name or folded.startswith(f"{name}/") for name in names):
+            say(f"Left out, because it differs from a protected path only in case: {path}")
+            tree.run("rm", "-f", "--quiet", "--", path)
 
 
 # ── Setup ───────────────────────────────────────────────────────────────────

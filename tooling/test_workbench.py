@@ -176,6 +176,21 @@ class SyncTest(ForkCase):
         self.fails("sync")
         self.assertEqual((self.fork / "new.txt").read_text(), "mine\n")
 
+    def test_upstream_cannot_add_a_protected_path_in_other_case(self) -> None:
+        self.commit({
+            "Fork/own.txt": "the fork's own choice\n",
+            "workbench.toml": CONFIG.replace('"fork/"', '"fork/", "workbench.toml"'),
+        }, "own")
+        self.upstream({"Workbench.toml": "x\n", "FORK/notes.txt": "x\n", "readme.MD/x": "x\n", "Forklift.txt": "x\n"})
+        self.assertIn("Workbench.toml", self.ok("sync"))
+        self.assertEqual(
+            self.git("ls-tree", "-r", "--name-only", "integration").splitlines(),
+            ["Fork/own.txt", "Forklift.txt", "README.md", "app.txt", "fork/notes.txt", "keep.txt", "workbench.toml"],
+        )
+        self.upstream({"Workbench.toml": "y\n"})
+        self.ok("sync")
+        self.assertNotIn("Workbench.toml", self.git("ls-tree", "-r", "--name-only", "integration"))
+
     def test_unreachable_upstream_is_a_failure(self) -> None:
         self.git("remote", "set-url", "upstream", str(self.tmp / "gone"))
         self.assertIn("fetch", self.fails("sync"))
@@ -202,6 +217,15 @@ class SyncTest(ForkCase):
         self.assertNotIn("broken-test", self.git("ls-tree", "--name-only", "integration"))
         self.assertEqual(len(self.tags()), 1)
         self.assert_no_leftovers()
+
+    def test_no_hook_runs_while_protected_files_are_put_back(self) -> None:
+        hook = self.fork / ".git/hooks/post-checkout"
+        hook.write_text(f"#!/bin/sh\necho ran >> {self.tmp}/ran\n")
+        hook.chmod(0o755)
+        self.upstream({"README.md": "upstream's\n"})
+        self.ok("sync")
+        self.assertFalse((self.tmp / "ran").exists())
+        self.assertEqual(self.git("show", "integration:README.md"), "fork")
 
     def test_a_failed_gate_moves_no_branch_of_the_user(self) -> None:
         self.configure("[[gate]]\nname = \"other\"\nrun = \"git checkout --quiet --detach workbench/sync~1 && false\"\n")
