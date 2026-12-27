@@ -885,6 +885,28 @@ class Workbench:
             warn(f"{', '.join(found)} is in {b.integration} too, so no build can leave it out. Somebody merged {b.develop} or "
                  f"the patch there. To repair it: docs/fork/guide.md, 'Take a patch out of integration'")
 
+    def merged_by_hand(self) -> str | None:
+        """Why develop must not be released as it is: upstream was merged into it without sync."""
+        c, b = self.config, self.config.branches
+        develop, integration = self.find(b.develop), self.find(b.integration)
+        upstream = self.git.commit(c.upstream_ref)
+        if develop is None or integration is None or upstream is None:
+            return None
+        # What a sync made carries an LKG tag. After a rollback, only develop may still have it.
+        for row in self.git.lines(
+            "rev-list", "--first-parent", "--merges", "--parents", develop, "--not", integration, "--tags=LKG-*"
+        ):
+            merge, _, *sources = row.split()
+            for source in sources:
+                if self.git.is_ancestor(source, upstream) and not self.git.is_ancestor(source, integration):
+                    return (
+                        f"{b.develop} has taken commits of upstream without sync, in the merge {self.git.short(merge)}. No gate "
+                        f"has checked them, and protected files may have changed. To put it right:\n"
+                        f"  1. {RUN} sync\n"
+                        f"  2. git switch {b.develop} && git merge --no-edit {b.integration}"
+                    )
+        return None
+
     def adds_nothing(self, target: str, commit: str) -> bool:
         """Whether merging the commit would leave the content of the target as it is."""
         tree, conflicts = self.git.merge_tree(target, commit)
@@ -896,9 +918,10 @@ class Workbench:
             return "?"
         if self.adds_nothing(develop, commit):
             return "yes"
-        if all(line.startswith("-") for line in self.git.lines("cherry", develop, commit)):
-            return "yes"
-        return "differs" if self.git.merge_tree(develop, commit)[1] else "no"
+        if not self.git.merge_tree(develop, commit)[1]:
+            return "no"  # Also a patch that develop took and then reverted.
+        picked = all(line.startswith("-") for line in self.git.lines("cherry", develop, commit))
+        return "yes" if picked else "differs"
 
     def check(self, args: argparse.Namespace) -> int:
         found = self.patch_branches()
@@ -1092,6 +1115,9 @@ class Workbench:
                 if args.push:
                     self.require_published(b.release)
                 return 0
+            problem = self.merged_by_hand()
+            if problem:
+                raise WorkbenchError(problem)
             conflicts = staged.merge(base, develop, f"Release {tag}", ())
             if conflicts:
                 raise WorkbenchError(staged.conflict_help(conflicts))
@@ -1687,6 +1713,9 @@ def dispatch(args: argparse.Namespace) -> int:
     code = run_operation(bench, args)
     if args.command in ("status", "sync", "build", "release") and not getattr(args, "abort", False):
         bench.warn_of_patches_in_integration()
+        problem = bench.merged_by_hand()
+        if problem:
+            warn(problem)
     return code
 
 

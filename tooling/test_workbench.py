@@ -1080,6 +1080,46 @@ class RenamedForkTest(PatchCase):
         self.assertIn("return 33\n", self.show("candidate:newname/core.py") + "\n")
 
 
+class ByHandTest(PatchCase):
+    """Somebody merges upstream into develop with Git alone, which skips the gates and the protected files."""
+
+    def test_a_release_with_upstream_merged_by_hand_is_refused(self) -> None:
+        self.git("branch", "-f", "main", "upstream-mirror")
+        self.git("switch", "-q", "develop")
+        self.assertNotIn("without sync", self.ok("status"))
+        self.upstream({"app.txt": "2\n"})
+        self.git("fetch", "-q", "upstream")
+        self.git("merge", "-q", "--no-edit", "upstream/main")
+        self.assertIn("without sync", self.ok("status"))
+        before = self.sha("main")
+        self.assertIn("without sync", self.fails("release", "--tag", "v1"))
+        self.assertEqual(self.sha("main"), before)
+        # The way on that the message names.
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.assertNotIn("without sync", self.ok("release", "--tag", "v1"))
+        self.assertEqual(self.show("main:app.txt"), "2")
+
+    def test_a_release_after_a_rollback_is_not_refused(self) -> None:
+        self.git("branch", "-f", "main", "upstream-mirror")
+        self.git("tag", "LKG-start", "integration")
+        self.upstream({"app.txt": "2\n"})
+        self.ok("sync")
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "integration")
+        self.ok("rollback", "--yes")
+        self.commit({"mine.txt": "x\n"}, "more work")
+        self.assertNotIn("without sync", self.ok("release", "--tag", "v1"))
+
+    def test_a_patch_that_was_taken_back_is_not_in_develop(self) -> None:
+        self.patch("fix/a", {"a.txt": "x\n"})
+        self.git("switch", "-q", "develop")
+        self.git("cherry-pick", "upstream-mirror..fix/a")
+        self.assertEqual(self.checked()["fix/a"]["in_develop"], "yes")
+        self.git("revert", "--no-edit", "HEAD")
+        self.assertEqual(self.checked()["fix/a"]["in_develop"], "no")
+
+
 class RemoveTest(PatchCase):
     def test_a_patch_can_be_removed_as_the_guide_says(self) -> None:
         self.patch("fix/keep", {"keep-me.txt": "x\n"})
