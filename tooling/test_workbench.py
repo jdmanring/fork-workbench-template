@@ -274,7 +274,7 @@ class SyncTest(ForkCase):
         self.upstream({"app.txt": "2\n"})
         self.fails("sync")
         (self.staged() / "marker").write_text("here but untracked\n")
-        self.assertIn("-- gate clean: FAILED", self.fails("sync", "--continue"))
+        self.assertIn("uncommitted work", self.fails("sync", "--continue"))
         self.assertIn("marker", self.fails("sync", "--continue"))
         self.assertIn("marker", self.fails("gates"))
         self.assertNotIn("marker", self.git("ls-tree", "--name-only", "integration"))
@@ -494,6 +494,27 @@ class GateTest(ForkCase):
         time.sleep(2.2)
         self.assertFalse(marker.exists())
         self.assert_no_leftovers()
+
+    def test_a_repair_that_was_not_added_does_not_count(self) -> None:
+        self.configure(CONFIG.replace("! -e broken-test", "! -e needs-fix -o -e the-fix"))
+        self.upstream({"needs-fix": "x\n"})
+        self.fails("sync")
+        repair = self.staged() / "the-fix"
+        repair.write_text("x\n")
+        self.assertIn("uncommitted work", self.fails("sync", "--continue"))
+        self.assertTrue(repair.exists())
+        self.git("add", "-A", cwd=self.staged())
+        self.git("commit", "-q", "-m", "repair", cwd=self.staged())
+        self.ok("sync", "--continue")
+        self.ok("gates", "integration")
+
+    def test_a_gate_that_switches_to_another_branch_does_not_move_it(self) -> None:
+        self.git("switch", "-q", "-c", "elsewhere")
+        self.configure(CONFIG.replace("test ! -e broken-test", "git checkout -q integration; test $? = 0"))
+        before = self.sha("integration")
+        self.upstream({"app.txt": "2\n"})
+        self.fails("sync")
+        self.assertEqual(self.sha("integration"), before)
 
     def test_non_blocking_gate(self) -> None:
         self.configure('[[gate]]\nname = "lint"\nrun = "false"\nblocking = false\n')

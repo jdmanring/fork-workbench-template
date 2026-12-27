@@ -262,6 +262,10 @@ class Git:
     def tracked_changes(self) -> list[str]:
         return self.lines("status", "--porcelain", "--untracked-files=no")
 
+    def uncommitted(self) -> list[str]:
+        """Like tracked_changes, with new files that nobody added yet."""
+        return self.lines("status", "--porcelain", "--untracked-files=normal")
+
     def leftovers(self) -> list[str]:
         """Work that is in no commit: changed files, and files upstream never had. Files that only upstream
         once had are left out, because restoring a protected file leaves those on purpose."""
@@ -459,17 +463,20 @@ class Workbench:
         if unknown:
             raise WorkbenchError(f"--skip names no configured gate: {', '.join(sorted(unknown))}")
 
-    def run_gates(self, tree: Git, skip: Sequence[str] = (), stop_after: str | None = None) -> GateReport:
-        """Run the gates in order, stopping at the first blocking failure."""
+    def run_gates(self, commit: str, skip: Sequence[str] = (), stop_after: str | None = None) -> GateReport:
+        """Run the gates in a clean checkout of a commit, stopping at the first blocking failure.
+
+        Never in the user's worktree: a gate that checks out another branch there would move it.
+        A waiting merge is checked in its own worktree, by check_staged."""
         report = GateReport()
-        head = tree.out("rev-parse", "HEAD")
-        onto = tree.run("symbolic-ref", "--quiet", "--short", "HEAD", check=False).stdout.strip() or None
-        dirty = tree.leftovers()
-        if dirty:
-            # A file the user made and did not commit would let a gate pass on what would not be promoted.
-            report.failed = "clean"
-            say(f"-- gate clean: FAILED before the gates: uncommitted or untracked work where they run ({len(dirty)} entries)")
-            return report
+        with self.temporary_checkout(commit) as tree:
+            self.run_gates_in(tree, report, skip, stop_after)
+        return report
+
+    def run_gates_in(
+        self, tree: Git, report: GateReport, skip: Sequence[str], stop_after: str | None
+    ) -> None:
+        checked = tree.out("rev-parse", "HEAD")
         for gate in self.config.gates:
             if gate.name in skip:
                 say(f"-- gate {gate.name}: SKIPPED")
@@ -483,14 +490,8 @@ class Workbench:
                 # pass on a tree that differs from the commit being promoted.
                 problem = "changed tracked files: " + ", ".join(c[3:] for c in changed[:5])
                 tree.run("reset", "--hard", "--quiet", quiet_hooks=True)
-            if tree.out("rev-parse", "HEAD") != head or (
-                tree.run("symbolic-ref", "--quiet", "--short", "HEAD", check=False).stdout.strip() or None
-            ) != onto:
-                # What the gates checked and what would be promoted must be the same commit, and a gate
-                # that checked out a branch must not take that branch with it when the checkout is reset.
-                tree.run("reset", "--hard", "--quiet", head, quiet_hooks=True)
-                if onto:
-                    tree.run("symbolic-ref", "HEAD", f"refs/heads/{onto}", quiet_hooks=True)
+            if tree.out("rev-parse", "HEAD") != checked or tree.tracked_changes():
+                # What the gates checked and what would be promoted must be the same commit.
                 say(f"-- gate {gate.name}: FAILED: it made or checked out another commit")
                 report.failed = gate.name
                 break
@@ -507,6 +508,20 @@ class Workbench:
                 report.warned.append(gate.name)
             if gate.name == stop_after:
                 break
+
+    def check_staged(self, staged: "Staged", skip: Sequence[str] = (), stop_after: str | None = None) -> GateReport:
+        """Run the gates on the waiting merge where it waits, so that a repair made there counts.
+
+        Everything the gates leave in it is put back first: a file that was never added or a
+        checked out branch would let a gate pass on what would not be promoted."""
+        tree = staged.tree
+        report = GateReport()
+        head = self.git.commit(staged.branch)
+        if head is None or tree.out("rev-parse", "HEAD") != head:
+            raise WorkbenchError(f"{staged.path} is not on {staged.branch}; check that branch out there")
+        tree.run("reset", "--hard", "--quiet", quiet_hooks=True)
+        tree.run("clean", "-fdx", "--quiet", quiet_hooks=True)
+        self.run_gates_in(tree, report, skip, stop_after)
         return report
 
     def gates(self, revision: str, skip: Sequence[str]) -> int:
@@ -515,8 +530,7 @@ class Workbench:
         if commit is None:
             raise WorkbenchError(f"{revision!r} is not a commit")
         say(f"Checking {self.git.short(commit)} in a clean checkout")
-        with self.temporary_checkout(commit) as tree:
-            report = self.run_gates(tree, skip)
+        report = self.run_gates(commit, skip)
         say(report.summary())
         return 1 if report.failed else 0
 
@@ -599,6 +613,7 @@ class Workbench:
 
     def finish_sync(self, staged: "Staged", integration: str, target: str, args: argparse.Namespace) -> int:
         c = self.config
+        head = staged.require_head()
         if not args.allow_deletions:
             self.guard_deletions(staged, integration)
         if args.checked:
@@ -613,13 +628,13 @@ class Workbench:
                 )
             report = GateReport(passed=["checked elsewhere"])
         else:
-            report = self.run_gates(staged.tree, args.skip)
+            report = self.check_staged(staged, args.skip)
         if report.failed:
             if not args.no_compare:
                 self.explain_failure(report.failed, target, args.skip)
             raise WorkbenchError(staged.failure_help(report.failed))
         tag = None if report.skipped else self.known_good_name()
-        head = staged.promote(integration, tag, f"Last known good\n\nUpstream: {target}\nGates {report.summary()}")
+        staged.promote(head, integration, tag, f"Last known good\n\nUpstream: {target}\nGates {report.summary()}")
         say(f"{c.branches.integration} is now {self.git.short(head)} ({report.summary()})")
         if tag:
             say(f"Tagged {tag}")
@@ -644,8 +659,7 @@ class Workbench:
     def explain_failure(self, gate: str, target: str, skip: Sequence[str]) -> None:
         """Run the failing gate on unmodified upstream, to say whose failure it is."""
         say(f"Running the gates on unmodified upstream {self.git.short(target)} for comparison")
-        with self.temporary_checkout(target) as tree:
-            report = self.run_gates(tree, skip, stop_after=gate)
+        report = self.run_gates(target, skip, stop_after=gate)
         if report.failed == gate:
             say(f"RESULT: {gate} also fails on unmodified upstream, so upstream or the setup of this machine has a problem. "
                 "Compare the two outputs: a failure that only the first one has comes from the fork.")
@@ -833,7 +847,8 @@ class Workbench:
                 merge_commit(tree, upstream, patch.commit, f"Merge {patch.branch}")
             else:
                 tree.run("checkout", "--quiet", "--detach", patch.commit, quiet_hooks=True)
-            report = self.run_gates(tree)
+            merged = tree.out("rev-parse", "HEAD")
+        report = self.run_gates(merged)
         if report.failed:
             patch.problems.append(f"gate {report.failed} fails on upstream plus this branch")
 
@@ -859,7 +874,7 @@ class Workbench:
         self.check_gate_names(args.skip)
         if staged.exists():
             # Left by --resolve. The resolution is recorded, so the work here is repeated.
-            if staged.path.is_dir() and staged.tree.tracked_changes():
+            if staged.path.is_dir() and staged.tree.uncommitted():
                 raise WorkbenchError(f"{staged.path} has uncommitted work. Commit it there, or use 'build --abort'.")
             say(f"Starting again. Only the conflict resolution is reused from {self.git.short(staged.branch)}, "
                 f"the last commit in {staged.path}.")
@@ -892,12 +907,12 @@ class Workbench:
                     continue
                 merged.append((name, commit, staged.tree.out("rev-parse", "HEAD")))
                 say(f"  merged: {name}")
-            report = self.run_gates(staged.tree, args.skip)
+            head = staged.require_head()
+            report = self.check_staged(staged, args.skip)
             if report.failed:
                 if not args.no_compare:
                     self.find_breaking_patch(base, merged, report.failed, args.skip)
                 raise WorkbenchError(f"gate {report.failed} failed. {b.candidate} was not touched.")
-            head = staged.require_head()
             self.move_branch(b.candidate, head, old)
             self.git.run("update-ref", BUILT_REF, head)
         except StoppedForUser:
@@ -926,8 +941,7 @@ class Workbench:
 
         def fails(index: int) -> bool:
             say(f"Bisecting: up to {steps[index][0]}")
-            with self.temporary_checkout(steps[index][1]) as tree:
-                return self.run_gates(tree, skip, stop_after=gate).failed is not None
+            return self.run_gates(steps[index][1], skip, stop_after=gate).failed is not None
 
         if fails(0):
             say(f"RESULT: {steps[0][0]} fails without any patch.")
@@ -980,10 +994,11 @@ class Workbench:
             if conflicts:
                 raise WorkbenchError(staged.conflict_help(conflicts))
         # The merge result is what is published, so that is what is checked, not develop.
-        report = self.run_gates(staged.tree)
+        head = staged.require_head()
+        report = self.check_staged(staged)
         if report.failed:
             raise WorkbenchError(staged.failure_help(report.failed))
-        head = staged.promote(base, tag, f"Release {tag}\n\nGates {report.summary()}")
+        staged.promote(head, base, tag, f"Release {tag}\n\nGates {report.summary()}")
         say(f"{b.release} is now {self.git.short(head)}, tagged {tag} ({report.summary()})")
         if args.push:
             self.push(b.release, tag)
@@ -1147,8 +1162,13 @@ class Staged:
             self.git.run("worktree", "prune")
             self.git.run("worktree", "add", "--quiet", str(self.path), self.branch, quiet_hooks=True)
         merging = self.tree.run("rev-parse", "--verify", "--quiet", "MERGE_HEAD", check=False).returncode == 0
-        if merging or self.tree.tracked_changes():
-            raise WorkbenchError(f"{self.path} has uncommitted work. Resolve it, 'git add' it and 'git commit' it there.")
+        work = self.tree.uncommitted()
+        if merging or work:
+            named = "" if merging else ": " + ", ".join(line[3:] for line in work[:5])
+            raise WorkbenchError(
+                f"{self.path} has uncommitted work{named}. "
+                f"Resolve it, 'git add' it and 'git commit' it there. Delete files that do not belong to it."
+            )
         head = self.require_head()
         if not self.git.is_ancestor(base, head):
             raise WorkbenchError(f"{self.target} has moved since; use '{self.operation} --abort' and start again")
@@ -1166,9 +1186,10 @@ class Staged:
             raise WorkbenchError(f"{self.path} is no longer on {self.branch}; check that branch out there")
         return head
 
-    def promote(self, base: str, tag: str | None, message: str) -> str:
-        """Tag the staged commit and move the target to it: both, or neither."""
-        head = self.require_head()
+    def promote(self, head: str, base: str, tag: str | None, message: str) -> None:
+        """Tag the checked commit and move the target to it: both, or neither."""
+        if self.require_head() != head:
+            raise WorkbenchError(f"{self.path} got another commit while the gates ran; use '{self.operation} --continue'")
         if tag:
             self.git.run("tag", "-a", tag, head, "-m", message)
         try:
@@ -1178,7 +1199,6 @@ class Staged:
                 self.git.run("tag", "-d", tag)
             raise
         self.remove()
-        return head
 
     def conflict_help(self, conflicts: list[str]) -> str:
         return (
