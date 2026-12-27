@@ -1218,6 +1218,83 @@ class RemoveTest(PatchCase):
         self.assertEqual(self.git("ls-tree", "--name-only", "main", "--", "thing.txt", "step0.txt", "keep-me.txt"), "keep-me.txt")
 
 
+class OwnConflictTest(PatchCase):
+    """A patch conflicts with something that the fork itself changed on integration."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.git("tag", "LKG-start", "integration")
+        self.patch("fix/a", {"app.txt": "1 patched\n"})
+        self.git("switch", "-q", "integration")
+        self.commit({"app.txt": "own\n"}, "the fork's own line")
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--no-edit", "integration")
+
+    def test_the_printed_steps_settle_it_without_changing_the_patch(self) -> None:
+        before = self.sha("fix/a")
+        output = self.fails("build")
+        self.assertIn("LEFT OUT: fix/a, conflicts with integration", output)
+        steps = re.findall(r"^  \d\. (.+)$", output, re.MULTILINE)
+        self.assertEqual((steps[0], steps[-1]), ("python3 tooling/workbench.py build --resolve", "python3 tooling/workbench.py build"))
+        folder = re.search(r"Resolve and commit in (.+), then run", self.fails("build", "--resolve"))
+        self.assertIsNotNone(folder)
+        (Path(folder[1]) / "app.txt").write_text("own patched\n")
+        self.git("add", "app.txt", cwd=Path(folder[1]))
+        self.git("commit", "-q", "--no-edit", cwd=Path(folder[1]))
+        self.assertIn("merged: fix/a", self.ok("build"))
+        self.assertEqual((self.show("candidate:app.txt"), self.sha("fix/a")), ("own patched", before))
+
+    def test_a_patch_from_the_wrong_branch_is_moved_back_with_its_own_commits_alone(self) -> None:
+        self.assertNotIn("warning:", self.ok("status"))
+        self.patch("fix/other", {"other.txt": "x\n"})
+        self.git("switch", "-q", "develop")
+        self.git("cherry-pick", "fix/other")
+        for start in ("integration", "develop"):
+            for take in ("cherry-pick", "merge"):
+                with self.subTest(start=start, take=take):
+                    name = f"fix/{start}-{take}"
+                    # In the same second, a cherry-pick onto the same commit gives the same commit.
+                    self.env["GIT_COMMITTER_DATE"] = "2026-01-01T00:00:00Z"
+                    self.patch(name, {f"{start}-{take}.txt": "x\n"}, start=start)
+                    self.git("switch", "-q", name)
+                    self.commit({f"{start}-{take}.txt": "more\n"}, "more")
+                    del self.env["GIT_COMMITTER_DATE"]
+                    self.git("switch", "-q", "develop")
+                    if take == "merge":
+                        self.git("merge", "-q", "--no-ff", "--no-edit", name)
+                    else:
+                        self.git("cherry-pick", f"{start}..{name}")
+                    output = self.ok("status")
+                    self.assertIn(f"warning: {name} contains commits of", output)
+                    step = re.search(r"^  1\. (.+)$", output, re.MULTILINE)
+                    self.assertIsNotNone(step)
+                    done = subprocess.run(["bash", "-e", "-c", step[1]], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+                    self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                    self.assertNotIn("warning:", self.ok("status"))
+                    self.assertEqual(self.git("rev-list", "--count", f"upstream-mirror..{name}"), "2")
+
+    def test_a_patch_that_develop_was_forwarded_to_is_not_emptied(self) -> None:
+        self.patch("fix/b", {"b.txt": "x\n"}, start="develop")
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--ff-only", "fix/b")
+        output = self.ok("status")
+        self.assertIn("warning: fix/b contains commits of", output)
+        self.assertNotIn("git rebase --onto", output)
+
+    def test_a_patch_that_merged_develop_gets_no_step_that_takes_everything_along(self) -> None:
+        self.patch("fix/other", {"other.txt": "x\n"})
+        self.git("switch", "-q", "develop")
+        self.git("cherry-pick", "fix/other")
+        self.patch("fix/b", {"b.txt": "x\n"})
+        self.git("switch", "-q", "fix/b")
+        self.git("merge", "-q", "--no-edit", "develop")
+        self.commit({"b.txt": "more\n"}, "more")
+        self.git("switch", "-q", "develop")
+        output = self.ok("status")
+        self.assertIn("warning: fix/b contains commits of", output)
+        self.assertNotIn("git rebase --onto", output)
+
+
 class StrayStepsTest(PatchCase):
     """What the warning prints is run as it is, so it has to work for every kind of change."""
 

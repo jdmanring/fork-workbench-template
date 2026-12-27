@@ -927,6 +927,23 @@ class Workbench:
                 patch.problems.append(f"contains forbidden text: {', '.join(hits)}")
         return patch
 
+    def start_in_fork(self, commit: str) -> str | None:
+        """Where the own commits of a patch branch begin, if it was started from integration or develop."""
+        starts = []
+        for name in (self.config.branches.integration, self.config.branches.develop):
+            branch = self.find(name)
+            # Not the merge base: once develop has merged the patch, that is the patch itself.
+            line = set(self.git.lines("rev-list", "--first-parent", branch)) if branch else set()
+            start = next((sha for sha in self.git.lines("rev-list", "--first-parent", commit) if sha in line), None)
+            if start:
+                starts.append(start)
+        if not starts:
+            return None
+        start = min(starts, key=lambda sha: self.git.count(commit, f"^{sha}"))
+        # Nothing after the start: develop was fast-forwarded to the patch, and a rebase would leave it empty.
+        own = self.git.count(commit, f"^{start}")
+        return None if own == 0 or self.git.count("--merges", commit, f"^{start}") else start
+
     def warn_of_patches_in_integration(self) -> None:
         """Whoever merges develop into integration takes every patch along, and gets no error from Git."""
         b = self.config.branches
@@ -934,7 +951,7 @@ class Workbench:
         if mirror is None or integration is None:
             return
         own = set(self.git.paths("diff", "--name-only", "-z", mirror, integration))
-        found, taken_back = [], []
+        found, taken_back, moved = [], [], []
         with contextlib.suppress(WorkbenchError):  # A wrong order is an error of build, not of this.
             for name, commit in self.patch_branches().items():
                 with contextlib.suppress(WorkbenchError):  # No common history.
@@ -943,6 +960,21 @@ class Workbench:
                         found.append(name)
                     elif self.taken_back(integration, commit):
                         taken_back.append(name)
+                    else:
+                        lone = self.git.count(commit, f"^{mirror}", f"^{integration}")
+                        # What a newer upstream brought is in neither, so only commits of integration make a difference.
+                        if self.git.count(commit, f"^{mirror}") > lone:
+                            moved.append(name)
+        for name in moved:
+            commit = self.require(name)
+            start = self.start_in_fork(commit)
+            if start is None:
+                repair = "docs/fork/guide.md, 'Keep patches applicable'"
+            else:
+                repair = (f"\n  1. git rebase --onto {b.mirror} {self.git.short(start)} {shlex.quote(name)} && git switch {b.develop}\n"
+                          "If the fork has changed the same lines, the build then leaves the patch out, and says how to settle that")
+            warn(f"{name} contains commits of the fork, so upstream cannot take it. Somebody started it from {b.integration} or "
+                 f"{b.develop}, or moved or merged it. To move its own commits back: {repair}")
         if found:
             warn(f"{', '.join(found)} is in {b.integration} too, so no build can leave it out. Somebody merged {b.develop} or "
                  f"the patch there. To repair it: docs/fork/guide.md, 'Take a patch out of integration'")
@@ -1011,7 +1043,7 @@ class Workbench:
         held = misfits(b.mirror) if rest else set()
         fresh = [path for path in rest if path not in held]
         if fresh:
-            step(f"-c fix/<name> {b.mirror}", fresh, "  # one such branch for each change")
+            step(f"-c fix/<name> {b.mirror}", fresh, "  # one such branch for each change; do not cherry-pick it, develop has it")
         rest = [path for path in rest if path in held]
         for name, commit in taken.items():  # A change of lines that a patch brought belongs to that patch.
             touched = set(self.git.paths("diff", "--no-renames", "--name-only", "-z", f"{b.mirror}...{commit}")) & set(rest)
@@ -1192,6 +1224,7 @@ class Workbench:
             )
         merged: list[tuple[str, str, str]] = []  # Branch, its commit, and the merge of it.
         left_out: list[str] = []
+        conflicting = False
         staged.start(base)
         try:
             for name, commit in self.patch_branches().items():
@@ -1211,6 +1244,7 @@ class Workbench:
                 if conflicts:
                     staged.tree.run("reset", "--hard", "--quiet", quiet_hooks=True)
                     left_out.append(name)
+                    conflicting = True
                     say(f"  LEFT OUT: {name}, {self.conflict_cause(base, commit, merged)}")
                     continue
                 merged.append((name, commit, staged.tree.out("rev-parse", "HEAD")))
@@ -1232,7 +1266,12 @@ class Workbench:
         say(f"{b.candidate} is now {self.git.short(head)}: {b.integration} plus {len(merged)} patches ({report.summary()})")
         self.report_drift(head)
         if left_out:
-            warn(f"the build is incomplete, these patches were left out: {', '.join(left_out)}")
+            settle = (
+                f". Settle the conflict for this fork alone, and leave the patch branch as it is:\n  1. {RUN} build --resolve\n"
+                "  2. in the folder that it names, edit the files so that both changes are in, 'git add' them, and 'git commit --no-edit'\n"
+                f"  3. {RUN} build"
+            ) if conflicting else ""
+            warn(f"the build is incomplete, these patches were left out: {', '.join(left_out)}{settle}")
         return 1 if left_out else 0
 
     def conflict_cause(self, base: str, commit: str, merged: Sequence[tuple[str, str, str]]) -> str:

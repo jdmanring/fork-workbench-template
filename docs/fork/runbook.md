@@ -38,7 +38,8 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 | The gate itself is wrong | `sync --abort`, correct `workbench.toml` on `integration`, commit, and start again. A repair in the waiting folder does not change the gates |
 | `candidate was not touched` | A build failed. The `RESULT` line names the patch that causes it. Repair it in its own branch, and build again |
 | `conflicts in ... Resolve and commit in` | From `build --resolve`. Resolve and commit in the folder named, then run `build` again |
-| `the build is incomplete, these patches were left out` | `candidate` was made without them. The line `LEFT OUT` above says why. For a conflict, [Rebuild from the patches](guide.md#rebuild-from-the-patches) has three ways to get them in |
+| `the build is incomplete, these patches were left out` | `candidate` was made without them. The line `LEFT OUT` above says why. For a conflict, do the numbered steps. NEVER rebase the patch onto `integration` instead. Other ways: [Rebuild from the patches](guide.md#rebuild-from-the-patches) |
+| `contains commits of the fork, so upstream cannot take it` | The patch branch was started from `integration` or `develop`, or rebased onto one of them. Do the numbered step. Without one, `integration` or `develop` was merged into the patch: make a new branch from `upstream-mirror` and cherry-pick the commits that belong to the patch |
 | `changed tracked files` | The gate edits files, usually a lockfile. Use a command that only verifies. |
 | `made or checked out another commit` | The gate ran `git commit` or `git checkout`. Remove that from the command. |
 | `no result within N s` | The gate hung, or needs a higher `timeout`. |

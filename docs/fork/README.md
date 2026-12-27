@@ -8,8 +8,8 @@ Several jobs? Do them one at a time, each on a **new branch of its own**, and co
 
 | You were asked to | First command | Then follow |
 |---|---|---|
+| Fix a bug in a version that is out, such as v1.0.1 for v1.0, without what else is waiting | `git switch -c hotfix/thing main` | [Hotfix](guide.md#hotfix) |
 | Fix a bug, add a feature, change the code | `git switch -c fix/thing upstream-mirror` | [Make a patch](guide.md#make-a-patch) |
-| Fix a bug for the users of a release, now, without what else is waiting | `git switch -c hotfix/thing main` | [Hotfix](guide.md#hotfix) |
 | Change the fork's own name, README, settings or this directory, or correct a typo there | `git switch -c fork/thing integration` | [Do fork-only work](guide.md#do-fork-only-work) |
 | Bring in what is new upstream, update, merge upstream | `python3 tooling/workbench.py sync` | [Take new upstream commits](guide.md#take-new-upstream-commits) |
 | Take out, drop or undo one of our changes | `git log --oneline --no-merges integration..develop` | [Remove a patch from the fork](guide.md#remove-a-patch-from-the-fork) |
@@ -23,7 +23,7 @@ Several jobs? Do them one at a time, each on a **new branch of its own**, and co
 ## Rules
 
 1. **Two kinds of change.** If upstream could want it, it is a **patch**, and its branch starts from `upstream-mirror`. If only this fork wants it, it is **fork-only work**, and its branch starts from `integration`. If in doubt, it is a patch. `develop` collects both, and is no place to make either.
-2. **One direction.** Upstream comes in through `sync` alone. Then `integration` is merged into `develop`, and `release` merges `develop` into `main`. NEVER run `git merge` or `git pull` with an upstream branch. NEVER merge `develop` into `integration`, or either one into a patch branch.
+2. **One direction.** Upstream comes in through `sync` alone. Then `integration` is merged into `develop`, and `release` merges `develop` into `main`. NEVER run `git merge` or `git pull` with an upstream branch. NEVER merge `develop` into `integration`, or either one into a patch branch. NEVER rebase a patch onto either one.
 3. **Hands off.** NEVER commit to `upstream-mirror`, `candidate`, `workbench/*` or `main`. The script moves them. The one exception is a [hotfix](guide.md#hotfix) on `main`.
 4. **Where you stand.** A patch branch has neither the script nor these pages, because upstream does not have them. Run `git switch develop` to use the script. To read a page from any branch: `git show develop:docs/fork/guide.md`.
 5. **Finished means exit status 0 and no `warning:`.** If the last lines of the output are numbered steps, do them as they are. Otherwise search the [runbook](runbook.md) for the message.

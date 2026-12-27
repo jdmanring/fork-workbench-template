@@ -256,7 +256,7 @@ python3 tooling/workbench.py rollback --tag LKG-20260803-203600
 | `landed` | Read the note. If it says that the branch can go, delete it and its drafts |
 | `took it and then reverted it` | Read upstream's reason for the revert before you file it again |
 | `N of M commits already upstream` | The same rebase drops them |
-| `contains commits of fork history` | It was started from the wrong branch. Start again from `upstream-mirror` and cherry-pick the commits that belong to the patch |
+| `contains commits of fork history` | It was started from the wrong branch, or rebased onto it. `status` prints the command that moves its own commits back. If it prints none, start again from `upstream-mirror` and cherry-pick the commits that belong to the patch |
 | `is in integration too` | Someone merged `develop` or the patch into `integration`, so no rebuild can leave the patch out. [Take it out](#take-a-patch-out-of-integration) |
 | `merged it and took it out again` | Run the command that the note gives, then `git switch develop` |
 | `more than N commits` | Split the patch, or squash it |
@@ -313,7 +313,7 @@ A patch that conflicts is left out, and the output names the patches it conflict
 
 - Put them in a working order with `order` in the settings.
 - Base one patch on the other, if it needs it anyway.
-- Resolve the conflict once. `build --resolve` stops at the first one. Commit the resolution in the folder it names, and run `build` again. Only the conflict resolution is taken over; any other change belongs in a patch branch. Git records resolutions and reuses them (`git help rerere`), in this clone only. Recording stays switched on for the whole clone after the first use.
+- Resolve the conflict once. This is the way if the patch conflicts with `integration`: the patch stays as upstream needs it. `build --resolve` stops at the first conflict. Commit the resolution in the folder it names, and run `build` again. Only the conflict resolution is taken over; any other change belongs in a patch branch. Git records resolutions and reuses them (`git help rerere`), in this clone only. Recording stays switched on for the whole clone after the first use.
 
 When the build is complete, `develop` can be replaced by it. This drops everything that only `develop` has. So first look at each file in `git diff candidate develop`, and move what you need to a patch branch or to `integration`. Then replace the content of `develop` by that of `candidate`, with the first line as the way back:
 
