@@ -1233,12 +1233,18 @@ def merge_commit(tree: Git, base: str, source: str, message: str, protected: Seq
             say(line)
     if protected:
         # Before the restore: a case variant of a protected name that is still in the index
-        # makes 'git rm' of the protected name fail on a file system that ignores case.
+        # makes removing the protected name fail on a file system that ignores case.
         drop_case_variants(tree, base, protected)
     for path in protected:
-        tree.run("rm", "-r", "-f", "--quiet", "--ignore-unmatch", "--", path, quiet_hooks=True)
+        # 'git rm' would also walk the worktree, where a name that differs only in case
+        # from this one is the same file on a case-insensitive file system, and it refuses.
+        for entry in tree.paths("ls-files", "-z", "--", path):
+            tree.run("update-index", "--force-remove", "--", entry)
         if tree.paths("ls-tree", "-r", "--name-only", "-z", base, "--", path):
             tree.run("checkout", "--quiet", base, "--", path, quiet_hooks=True)
+            tree.run("clean", "-fdq", "--", path, quiet_hooks=True)
+        else:
+            tree.run("clean", "-fdqx", "--", path, quiet_hooks=True)
     conflicts = tree.unmerged()
     if not conflicts:
         tree.run("commit", "--quiet", "--allow-empty", "-m", message, quiet_hooks=True)
