@@ -29,7 +29,7 @@ Commands in a block are complete and are run from the top of the clone. In a sen
 | `candidate` | What `build` made | `build` only |
 | `workbench/*` | A merge that is being prepared | The script |
 
-Changes flow in one direction: upstream, `integration`, `develop`, `main`. NEVER merge against it, not even for a small correction.
+Changes flow in one direction: upstream, `integration`, `develop`, `main`. NEVER merge the other way, such as `develop` into `integration`, not even for a small correction.
 
 Every change is one of two kinds. Ask: could upstream want it?
 
@@ -83,7 +83,7 @@ Keep the branch. It is the source of the patch until upstream has it.
 
 ## Do fork-only work
 
-It MUST start on `integration`. A sync keeps the version of protected files that is there, and the scheduled workflow runs from there:
+Start the branch from `integration`, NEVER from `develop`. A sync keeps the version of protected files that is on `integration`, and a commit made on `develop` alone is lost in the next rebuild:
 
 ```bash
 git switch -c fork/thing integration
@@ -97,7 +97,7 @@ git merge --no-edit integration
 
 Record a deliberate difference in [changes-from-upstream.md](changes-from-upstream.md).
 
-**Committed fork-only work on `develop` by mistake?** Copy that one commit to `integration`. Do not merge `develop` there:
+**Made the commit on `develop` by mistake?** Copy that one commit to `integration`. Do not merge `develop` there:
 
 ```bash
 git switch integration
@@ -137,7 +137,7 @@ git push origin develop
 
 NEVER use `git merge upstream/main` or `git pull upstream` instead. That skips the gates and the protection of the fork's own files, and `release` refuses the result.
 
-`sync` prepares the merge in a worktree under `~/.cache/fork-workbench/` and runs the gates there. It moves `integration` only when all blocking gates pass, and then tags it `LKG-<date>-<time>` in UTC.
+`sync` prepares the merge in a folder of its own under `~/.cache/fork-workbench/`, a Git worktree, and runs the gates there. It moves `integration` only when all blocking gates pass, and then tags it `LKG-<date>-<time>` in UTC.
 
 If it stops at a conflict or a failed gate, the output has the steps: repair and commit in the folder that it names, come back, and then:
 
@@ -145,6 +145,8 @@ If it stops at a conflict or a failed gate, the output has the steps: repair and
 python3 tooling/workbench.py sync --continue    # runs the gates and moves integration
 python3 tooling/workbench.py sync --abort       # or drops the attempt
 ```
+
+If `git merge --no-edit integration` stops with `CONFLICT`, upstream changed the same lines as one of your patches. [Resolve it](runbook.md#git-refused), and then bring the patch branch up to date too, see [Keep patches applicable](#keep-patches-applicable).
 
 | Option | Use |
 |---|---|
@@ -185,7 +187,7 @@ If the sync is already published or merged into `develop`, see [A bad sync was p
 | `changes protected files` | Take that part out; it is fork-only work |
 | `contains forbidden text` | Remove the user name, path or other pattern named, from the commit message as well |
 
-After rebasing a patch, `develop` still has the old version of it. `build` shows such differences.
+After rebasing a patch, `develop` still has the old version of it. `build` shows such differences. If the branch is on GitHub, a rebased branch needs `git push --force-with-lease origin fix/thing`.
 
 ### Take a patch out of integration
 
@@ -228,9 +230,9 @@ A patch that conflicts is left out, and the output names the patches it conflict
 
 - Put them in a working order with `order` in the settings.
 - Base one patch on the other, if it needs it anyway.
-- Resolve the conflict once. `build --resolve` stops at the first one. Commit the resolution in the worktree it names, and run `build` again. Only the conflict resolution is taken over; any other change belongs in a patch branch. Git records resolutions and reuses them (`git help rerere`), in this clone only. Recording stays switched on for the whole clone after the first use.
+- Resolve the conflict once. `build --resolve` stops at the first one. Commit the resolution in the folder it names, and run `build` again. Only the conflict resolution is taken over; any other change belongs in a patch branch. Git records resolutions and reuses them (`git help rerere`), in this clone only. Recording stays switched on for the whole clone after the first use.
 
-When the build is complete, `develop` can be replaced by it. This drops everything that only `develop` has. So first look at each file in `git diff candidate develop`, and move what you need to a patch branch or to `integration`. Then:
+When the build is complete, `develop` can be replaced by it. This drops everything that only `develop` has. So first look at each file in `git diff candidate develop`, and move what you need to a patch branch or to `integration`. Then replace the content of `develop` by that of `candidate`, with the first line as the way back:
 
 ```bash
 git branch develop-before-rebuild develop
@@ -238,7 +240,7 @@ git switch develop
 git reset --keep "$(git commit-tree 'candidate^{tree}' -p develop -p candidate -m 'Rebuild develop')"
 ```
 
-That commit has the built tree and both parents, so `develop` still descends from the release. `release` merges from that point: a branch that the build dropped is gone from the next release, and no force-push is needed.
+The last command makes one commit on top of `develop` that has exactly the files of `candidate`. The history stays, so no push has to be forced, and a patch that the build left out is gone from the next release.
 
 From then on, change patches in their branches, and rebuild instead of cherry-picking.
 
@@ -249,7 +251,7 @@ python3 tooling/workbench.py build
 python3 tooling/workbench.py release --tag v1.4 --push
 ```
 
-`build` should say that `develop` has the same content. `release` merges `develop` into `main`, runs the gates on the result, and tags it. Without `--tag`, the tag is the date, `vYYYY.MM.DD`. No gate can be skipped. A conflict or a failed gate is repaired as in a sync, with `release --continue` or `release --abort`.
+`build` should say that `develop` has the same content. `release` merges `develop` into `main`, runs the gates on the result, and tags it. Without `--tag`, the tag is today's date in UTC, such as `v2026.08.03`. No gate can be skipped. A conflict or a failed gate is repaired as in a sync, with `release --continue` or `release --abort`.
 
 **No `main`?** Upstream's default branch has another name. Create `main` once, or set `release` in `[branches]` to the name you want:
 
@@ -322,7 +324,7 @@ Before you send a report on to upstream, reproduce it on `upstream-mirror`.
   fork_only = true
   ```
 
-When one of these gates fails after a sync, its output shows the lines. Change them in the worktree, commit, and run `sync --continue`.
+When one of these gates fails after a sync, its output shows the lines. Do the steps at the end of the output.
 
 Patches stay in upstream's form, so they can still be sent there. `patches.branches`, `ignore` and `order` select which of them `build` puts into your version.
 

@@ -116,7 +116,9 @@ What `check` writes in the column Notes is explained in [Keep patches applicable
 | Message | Do this |
 |---|---|
 | `Could not resolve host`, `Could not read from remote repository`, `Authentication failed` | The network, the address or the login. `git fetch upstream` and `git fetch origin` show which |
-| `[rejected]`, `non-fast-forward`, `fetch first` | Somebody published before you. `git fetch origin`, merge, and push again. NEVER force it |
+| `CONFLICT`, `could not apply` | Both sides changed the same lines. `git status` lists the files. In each one, keep what is right from both sides and delete the lines that start with `<<<<<<<`, `=======` and `>>>>>>>`. Then `git add` the files, and finish with `git commit --no-edit` after a merge, `git cherry-pick --continue`, `git rebase --continue` or `git revert --continue`. To give up, use `--abort` in place of `--continue`, or `git merge --abort` |
+| `The previous cherry-pick is now empty` | The branch has this change already. `git cherry-pick --skip` |
+| `[rejected]`, `non-fast-forward`, `fetch first` | On a patch branch that you rebased, this is expected: `git push --force-with-lease origin fix/thing`. On any other branch, somebody published before you: `git fetch origin`, `git merge origin/<branch>`, and push again. NEVER force it there |
 | `git merge ... failed`, `cannot merge`, `cannot compare` | If it says `unrelated histories`, the branch does not come from this project. Otherwise, a commit is missing: `git fetch --all` |
 | `Please tell me who you are` | `git config --global user.name "<name>"` and `git config --global user.email "<address>"` |
 
@@ -153,6 +155,6 @@ If it is already merged into `develop`, revert the merge there: `git revert -m 1
 
 Add a gate that detects the problem before the next sync.
 
-## The worktree directory is broken or gone
+## The waiting folder is broken or gone
 
-Everything under `~/.cache/fork-workbench/` can be deleted. Afterwards run `sync --abort`, `build --abort` or `release --abort` for the operation that `status` lists as waiting. A repair that was committed is kept in the branch `workbench/<operation>` until then, and `--continue` restores its worktree.
+Everything under `~/.cache/fork-workbench/` can be deleted. Afterwards run `sync --abort`, `build --abort` or `release --abort` for the operation that `status` lists as waiting. A repair that was committed is kept in the branch `workbench/<operation>` until then, and `--continue` restores its folder.
