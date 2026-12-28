@@ -6,7 +6,7 @@
 
 Run it after a change to the class Repairs. Every change that a fork gets carries a mark, so that the marks tell what is
 where. A fork passes if every printed step works, the warnings end, no mark is lost from develop or from all branches,
-and a rebuild then holds every mark that develop has. Nobody reads the text of a conflict here: both sides are kept."""
+no block of code is there twice, and a rebuild then holds every mark that develop has. Nobody reads the text of a conflict here: both sides are kept."""
 
 from __future__ import annotations
 
@@ -28,6 +28,12 @@ KEEP_BOTH = (
     "sed -i.bak -e '/^<<<<<<< /d' -e '/^=======$/d' -e '/^>>>>>>> /d' \"$f\"; rm \"$f.bak\"; git add \"$f\"; done; "
 )
 MARK = r"\bmark\d+x"
+FUNCTIONS = 40  # In guard.c. Patches add the same check to different ones, which is no second copy.
+TWINS = 2  # Files with blocks of code that look like each other. Git can merge such a block twice without a conflict.
+
+
+def block(name: str) -> str:
+    return f"{name}\nint start(void)\n{{\n\t{name[1:]};\n\treturn 0;\n}}\n\nint flush(void)\n{{\n\told;\n\treturn 0;\n}}\n\nint fd(void)\n{{\n\treturn 1;\n}}\n\n"
 
 
 class Fork(PatchCase):
@@ -48,7 +54,7 @@ class Fork(PatchCase):
 
 
 class Run:
-    CAREFUL = ("upstream_moves", "sync", "update_develop", "patch", "take", "take", "more", "fork_only", "release", "build", "renew", "hotfix")
+    CAREFUL = ("upstream_moves", "sync", "update_develop", "patch", "twin", "guard", "build_on_a_patch", "take", "take", "take", "more", "fork_only", "release", "build", "renew", "hotfix")
     CARELESS = (
         "stray", "two_jobs_in_one", "develop_into_integration", "patch_into_integration", "upstream_by_hand", "patch_from_the_wrong_branch",
         "rebase_onto_the_fork", "fork_into_patch", "change_a_patch_on_develop", "revert_a_merge", "squash", "amend", "drop_a_branch",
@@ -58,12 +64,15 @@ class Run:
     def __init__(self, seed: int) -> None:
         self.random, self.log = random.Random(seed), []
         self.number = self.clock = 0
-        self.asked = False
+        self.asked = self.by_hand = False
         self.patches: list[str] = []
         self.undone: set[str] = set()
         self.fork = fork = Fork()
         fork.setUp()
-        fork.upstream({"shared.txt": "".join(f"line {number}\n" for number in range(200))})
+        self.settled = False
+        twins = {f"twin{number}.c": block("#if first") + "#endif\n" for number in range(TWINS)}
+        fork.upstream({"shared.txt": "".join(f"line {number}\n" for number in range(200)), **twins,
+                       "guard.c": "".join(f"int f{number}(char *p)\n{{\n\twork{number}(p);\n}}\n\n" for number in range(FUNCTIONS))})
         fork.ok("sync")
         fork.git("switch", "-q", "develop")
         fork.git("merge", "-q", "--no-edit", "integration")
@@ -100,6 +109,12 @@ class Run:
         kind, mark = self.random.choice(kinds or ("file", "shared")), self.mark()
         # One time in four the same line, so that branches conflict with each other.
         line = 100 if self.random.random() < 0.25 else self.number * 9 % 190 + 1
+        if kind == "twin":
+            name = f"twin{self.number % TWINS}.c"
+            return f"sed -i.bak '$d' {name}; rm {name}.bak; printf '%s\\n' {shlex.quote(block(f'#elif {mark}') + '#endif')} >> {name}; git add {name}"
+        if kind == "guard":
+            lines = f"\\tif (!p) {{ // {mark}\\n\\t\\tlog_error(p);\\n\\t\\treturn -EINVAL;\\n\\t}}\\n"
+            return f"perl -pi -e 's/^(?=\\twork{self.number % FUNCTIONS}\\()/{lines.replace('//', '#')}/' guard.c; git add guard.c"
         if kind == "own":
             return f"echo {mark} >> README.md; git add README.md"
         if kind == "shared":
@@ -116,19 +131,27 @@ class Run:
 
     def upstream_moves(self) -> None:
         self.tick()
-        mark, kind = self.mark(), self.random.choice(("file", "shared", "readme"))
+        mark, kind = self.mark(), self.random.choice(("file", "shared", "readme", "twin"))
         if kind == "file":
             self.fork.upstream({f"m{self.number}.txt": f"{mark}\n"})
         elif kind == "readme":
             self.fork.upstream({"README.md": f"upstream {mark}\n"})
             self.undone.add(mark)  # The next one replaces it.
+        elif kind == "twin":
+            self.upstream_moves_beside(f"twin{self.random.randrange(TWINS)}.c")
+            self.undone.add(mark)
         else:
             lines = (self.fork.up / "shared.txt").read_text().split("\n")
             lines[99 if self.random.random() < 0.25 else self.number * 9 % 190] += f" {mark}"
             self.fork.upstream({"shared.txt": "\n".join(lines)})
         self.log.append(f"   upstream changes a {kind}: {mark}")
 
+    def upstream_moves_beside(self, name: str) -> None:
+        """Change the code that the blocks of the patches look like."""
+        self.fork.upstream({name: re.sub(r"\t(old|new\d+);", f"\tnew{self.number};", (self.fork.up / name).read_text(), count=1)})
+
     def sync(self) -> None:
+        self.do("git switch -q develop")
         self.tool("sync")
 
     def update_develop(self) -> None:
@@ -137,6 +160,39 @@ class Run:
     def patch(self, start: str = "upstream-mirror") -> None:
         name = f"fix/p{len(self.patches)}"
         if self.on(f"-c {name} {start}", message=name):
+            self.patches.append(name)
+
+    def twin(self) -> None:
+        name = f"fix/p{len(self.patches)}"
+        if self.on(f"-c {name} upstream-mirror", "twin", message=name):
+            self.patches.append(name)
+            if self.random.random() < 0.6:  # By chance alone, this order is too rare.
+                self.upstream_moves_beside(f"twin{self.number % TWINS}.c")
+                self.log.append("   upstream changes the code beside it")
+                self.sync()
+                self.update_develop()
+                self.do(f"git switch -q develop; git cherry-pick upstream-mirror..{name}")
+
+    def guard(self) -> None:
+        name = f"fix/p{len(self.patches)}"
+        if self.on(f"-c {name} upstream-mirror", "guard", message=name):
+            self.patches.append(name)
+            self.do(f"git switch -q develop; git cherry-pick upstream-mirror..{name}")
+
+    def guarded_once(self) -> bool:
+        """Whether each check in guard.c is there once: every one has a mark of its own."""
+        found = re.findall(MARK, self.fork.bash("git show develop:guard.c")[1])
+        return len(found) == len(set(found))
+
+    def doubled(self, branch: str) -> bool:
+        heads = re.findall(rf"^.*:#elif ({MARK})", self.fork.bash(f"git grep -E '^#elif' {branch}")[1], re.MULTILINE)
+        return len(heads) > len(set(heads))
+
+    def build_on_a_patch(self) -> None:
+        """If the other one has a block, this one changes it."""
+        name, last = f"fix/p{len(self.patches)}", "$(git grep -l '^#elif' -- 'twin*.c' | tail -1)"
+        change = f"f={last}; if [ -n \"$f\" ]; then sed -i.bak 's/^\\(#elif .*\\)$/\\1 {self.mark()}/' \"$f\"; rm \"$f.bak\"; else {self.edit('file')}; fi"
+        if self.do(f"git switch -q -c {name} {self.some_patch()}; {change}; git add -A; git commit -qm '{name}'"):
             self.patches.append(name)
 
     def take(self) -> None:
@@ -276,8 +332,9 @@ class Run:
         comment = step.partition("  # ")[2]
         script = step.partition("  # ")[0].replace("<name>", f"found{self.clock}").replace("<what it does>", "found")
         script = script.replace("python3 tooling/workbench.py", f"'{sys.executable}' '{TOOL}'")
+        self.settled |= "in each" in step or "CONFLICT" in comment
         if step.startswith("in each"):
-            script = KEEP_BOTH + ("git commit -q --no-edit" if "git commit" in step else "true")
+            script = KEEP_BOTH + ("git commit -q --no-edit" if "git commit" in step else "GIT_EDITOR=true git rebase --continue" if "git rebase" in step else "true")
         self.tick()
         code, text = self.fork.bash(script)
         self.log.append(f"  {code} {step}")
@@ -285,7 +342,11 @@ class Run:
             return None  # The next step is to settle it.
         if code and "CONFLICT" in text and "stops with CONFLICT" in output:
             self.log.append("    keep both sides")
-            if "git merge" in script:
+            self.settled = True
+            if "git rebase" in script:
+                again = f"{KEEP_BOTH} GIT_EDITOR=true git rebase --continue && break"
+                code, text = self.fork.bash(f"for i in 1 2 3 4 5 6; do {again}; done; test ! -d .git/rebase-merge && {script}")
+            elif "git merge" in script:
                 code, text = self.fork.bash(KEEP_BOTH + "git commit -q --no-edit")
             else:
                 again = f"{KEEP_BOTH} GIT_EDITOR=true git cherry-pick --continue && break"
@@ -309,7 +370,10 @@ class Run:
                 return None  # Nothing is silent here, and a person has to look.
             if not steps:
                 return f"no steps: {output[output.index('warning:'):]}"
-            if "<those that belong to it" in output:
+            if "delete the copy that is not wanted" in output and "in guard.c" in output and self.guarded_once():
+                return "status calls a second copy what is none"
+            if "<those that belong to it" in output or "delete the copy that is not wanted" in output or "delete one of the two copies" in output or "different versions of the same" in output:
+                self.by_hand = True
                 return None  # A person has to look. Nothing is lost meanwhile.
             for step in steps:
                 if problem := self.step(step, output):
@@ -324,7 +388,7 @@ class Run:
             if "build --resolve" not in output:
                 return f"left out without steps: {output[-600:]}"
             code, output = self.tool("build", "--resolve")
-            self.asked = True
+            self.asked = self.settled = True
             while code and (folder := re.search(r"commit in (.+?), then run", output)):
                 code, text = self.fork.bash(f"cd {shlex.quote(folder[1])} && {KEEP_BOTH} git commit -q --no-edit")
                 if code:
@@ -344,6 +408,8 @@ class Run:
         develop, anywhere = fork.marks("develop"), fork.marks_anywhere()
         if problem := self.follow_status():
             return problem
+        if self.by_hand:
+            return None
         fork.bash("git switch -q develop")
         if lost := develop - fork.marks("develop") - self.undone:
             return f"lost from develop: {lost}"
@@ -355,6 +421,10 @@ class Run:
             return None
         if problem := self.follow_build():
             return problem
+        # Whoever keeps both sides of a conflict can get two copies.
+        for branch in ("develop", "candidate"):
+            if not self.settled and self.doubled(branch):
+                return f"{branch} has a block twice, and status said nothing"
         # Line 99 is where everything meets. If 'build --resolve' has asked about it, a person has seen what is in it.
         seen = set(re.findall(MARK, " ".join(re.findall(r"^line 99 .*", fork.git("show", "develop:shared.txt"), re.MULTILINE)))) if self.asked else set()
         if lost := fork.marks("develop") - fork.marks("candidate") - self.undone - seen:
