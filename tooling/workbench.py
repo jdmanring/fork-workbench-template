@@ -1169,7 +1169,8 @@ class Workbench:
         if left_out:
             settle = (
                 f". Settle the conflict for this fork alone, and leave the patch branch as it is:\n  1. {RUN} build --resolve\n"
-                "  2. in the folder that it names, edit the files so that both changes are in, 'git add' them, and 'git commit --no-edit'\n"
+                "  2. in the folder that it names, edit the files so that both changes are in, 'git add' them, and 'git commit --no-edit'. "
+                f"If {b.develop} has settled the same conflict before, 'git show {b.develop}:<file>' has the result\n"
                 f"  3. {RUN} build"
             ) if conflicting else ""
             warn(f"the build is incomplete, these patches were left out: {', '.join(left_out)}{settle}")
@@ -1743,6 +1744,9 @@ class Repairs:
             tree, conflicts = git.carry(f"{sha}^", sha, current)
             if not conflicts and tree == git.out("rev-parse", f"{current}^{{tree}}"):
                 return sha
+            # Where a file has the same content as another one, Git can see a rename and a conflict.
+            if conflicts and not git.paths("diff", "--no-renames", "--name-only", "-z", sha, current, "--", *self.changes(sha)):
+                return sha
             # The patch or develop has changed since then. Lines in common alone can also come from the same work done twice.
             version = in_develop.get(git.out("log", "-1", "--format=%at %ae %s", sha))
             if version and self.has_part_of(version):
@@ -1805,7 +1809,9 @@ class Repairs:
         change = self.git.commit_tree(current, start)
 
         def misfits(target: str) -> set[str]:
-            return set(self.git.merge_tree(self.git.commit_tree(f"{target}^{{tree}}", start), change)[1])
+            """The paths where the change has a conflict with the target, or nothing to change there."""
+            tree, conflicts = self.git.merge_tree(self.git.commit_tree(f"{target}^{{tree}}", start), change)
+            return {*conflicts, *strays}.difference(set(self.git.paths("diff", "--no-renames", "--name-only", "-z", target, tree)) - set(conflicts))
 
         own = self.fork_only(strays)
         fork_only = [path for path in strays if path in own]

@@ -58,6 +58,7 @@ class Run:
     def __init__(self, seed: int) -> None:
         self.random, self.log = random.Random(seed), []
         self.number = self.clock = 0
+        self.asked = False
         self.patches: list[str] = []
         self.undone: set[str] = set()
         self.fork = fork = Fork()
@@ -311,6 +312,7 @@ class Run:
             if "build --resolve" not in output:
                 return f"left out without steps: {output[-600:]}"
             code, output = self.tool("build", "--resolve")
+            self.asked = True
             while code and (folder := re.search(r"commit in (.+?), then run", output)):
                 code, text = self.fork.shell(f"cd {shlex.quote(folder[1])} && {KEEP_BOTH} git commit -q --no-edit")
                 if code:
@@ -339,7 +341,9 @@ class Run:
             return None
         if problem := self.follow_build():
             return problem
-        if lost := fork.marks("develop") - fork.marks("candidate") - self.undone:
+        # Line 99 is where everything meets. If 'build --resolve' has asked about it, a person has seen what is in it.
+        seen = set(re.findall(MARK, " ".join(re.findall(r"^line 99 .*", fork.git("show", "develop:shared.txt"), re.MULTILINE)))) if self.asked else set()
+        if lost := fork.marks("develop") - fork.marks("candidate") - self.undone - seen:
             return f"a rebuild would lose {lost}, and status said nothing"
         return None
 

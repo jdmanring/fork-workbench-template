@@ -1615,6 +1615,29 @@ class RepairTest(PatchCase):
         self.git("-c", "core.editor=true", "commit", "-q", "-a", "--no-edit")
         self.assertIn("not on integration: app.txt. ", self.ok("status"))
 
+    def test_a_file_of_a_patch_that_develop_deleted(self) -> None:
+        """upstream-mirror does not have the file, so there is nothing to delete on a branch from there."""
+        self.patch("fix/a", {"a.txt": "x\n", "b.txt": "x\n"})
+        self.git("cherry-pick", "fix/a")
+        self.commit({"a.txt": None}, "stray")
+        self.assertIn("git switch fix/a && ", self.settle()[0])
+        self.assertEqual(self.git("diff", "--name-only", "upstream-mirror", "fix/a"), "b.txt")
+
+    def test_a_file_of_a_patch_that_integration_renamed(self) -> None:
+        self.env["GIT_COMMITTER_DATE"] = "2026-01-01T00:00:00Z"  # In the same second, the renewed patch would be the same commit.
+        self.patch("fix/a", {"a.txt": "".join(f"{number}\n" for number in range(20))})
+        del self.env["GIT_COMMITTER_DATE"]
+        self.git("merge", "-q", "--no-ff", "--no-edit", "fix/a")
+        self.git("switch", "-q", "integration")
+        self.git("merge", "-q", "--ff-only", "develop")
+        self.git("mv", "a.txt", "moved.txt")
+        self.git("commit", "-q", "-m", "own")
+        self.git("switch", "-q", "develop")
+        self.settle()
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.assertEqual(self.git("ls-tree", "--name-only", "develop", "--", "a.txt", "moved.txt"), "moved.txt")
+        self.assertIn("develop has the same content", self.ok("build"))
+
     def test_a_settled_conflict_about_a_deleted_file(self) -> None:
         self.patch("fix/a", {"app.txt": "better\n"})
         self.git("cherry-pick", "fix/a")
