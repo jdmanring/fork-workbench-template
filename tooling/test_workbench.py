@@ -1791,6 +1791,29 @@ class SecondCloneTest(PatchCase):
         self.assertIn("fix/a is in integration too", self.settle()[0])
         self.assertIn("  merged: fix/a", self.ok("build"))
 
+    def test_a_commit_on_the_mirror_that_was_published(self) -> None:
+        """origin still has it after the repair, and must not bring it back."""
+        self.git("remote", "add", "upstream", str(self.up))
+        self.git("fetch", "-q", "upstream")
+        clean = self.sha("origin/upstream-mirror")
+        self.git("switch", "-q", "upstream-mirror")
+        self.commit({"mine.txt": "x\n"}, "in the wrong place")
+        self.git("push", "-q", "origin", "upstream-mirror")
+        self.git("switch", "-q", "develop")
+        self.assertEqual(len(self.settle()), 1)
+        self.assertEqual(self.sha("upstream-mirror"), clean)
+
+    def test_a_newer_mirror_that_was_published(self) -> None:
+        self.ok("status")
+        second, self.fork = self.fork, self.first
+        self.upstream({"u.txt": "x\n"})
+        self.ok("sync", "--push")
+        self.fork = second
+        self.git("remote", "add", "upstream", str(self.up))
+        self.git("fetch", "-q", "--all")
+        self.settle()
+        self.assertEqual(self.sha("upstream-mirror"), self.sha("upstream/main"))
+
     def test_what_a_colleague_has_published_is_not_stray(self) -> None:
         self.ok("status")
         second, self.fork = self.fork, self.first

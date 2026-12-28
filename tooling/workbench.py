@@ -1481,6 +1481,8 @@ class Repairs:
         for name in (self.b.mirror, self.b.integration, self.b.develop, self.b.release):
             here, copy = self.git.branch(name), f"{self.config.origin_remote}/{name}"
             there = self.git.commit(f"refs/remotes/{copy}")
+            if name == self.b.mirror and there and self.upstream and not self.git.is_ancestor(there, self.upstream):
+                continue  # origin has something on the mirror that is not of upstream, which 'on_mirror' has just taken away.
             # If both have commits of their own, a push says so.
             if here and there and here != there and self.git.is_ancestor(here, there):
                 return Problem(f"{name} is behind {copy}: somebody has published newer work.",
