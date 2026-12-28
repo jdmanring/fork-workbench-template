@@ -337,6 +337,16 @@ class SyncTest(ForkCase):
         self.assertEqual(subprocess.run(["bash", "-c", *command], cwd=self.fork, env=self.env, capture_output=True, check=False).returncode, 0)
         self.assertEqual(self.show("develop:app.txt").strip(), "2")
 
+    def test_a_repaired_sync_names_the_look_that_finds_a_stray_patch(self) -> None:
+        self.git("switch", "-q", "integration")
+        self.commit({"app.txt": "ours\n"}, "Name the fork")
+        self.upstream({"app.txt": "theirs\n"})
+        self.assertIn("NEVER put the code of a patch in here", self.fails("sync"))
+        self.commit({"app.txt": "ours\n", "patch.txt": "code of a patch\n"}, "Merge", self.staged())
+        look = re.findall(r"Check your repair: '(git diff [^']+)'", self.ok("sync", "--continue"))
+        shown = subprocess.run(["bash", "-c", *look], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False).stdout
+        self.assertIn("+code of a patch", shown)
+
     def test_a_conflict_names_the_commits_behind_it(self) -> None:
         self.git("switch", "-q", "integration")
         self.commit({"app.txt": "ours\n"}, "Name the fork")
@@ -2906,7 +2916,7 @@ class ConflictPageTest(PatchCase):
         page = page[page.index("## Resolve a conflict"):page.index("## A push failed")]
         rows = [[cell.strip() for cell in row.split("|")[1:-1]] for row in page.splitlines() if row.startswith("| `")]
         sides = {row[0].split("`")[1]: row[1:] for row in rows[:5]}
-        finish = {row[0].split("`")[1]: row[1].strip("`") for row in rows[5:]}
+        finish = {row[0].split("`")[1]: row[1].strip("`") for row in rows[5:12]}
         self.patch("fix/thing", {"app.txt": "PATCH\n"})
         self.git("switch", "-q", "develop")
         self.git("cherry-pick", "fix/thing")

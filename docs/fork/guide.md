@@ -319,7 +319,7 @@ It asks before it removes anything. Where nobody can answer, such as in a script
 
 | Finding | What to do |
 |---|---|
-| `conflicts` | Run `sync` first, then `git rebase upstream-mirror fix/thing` and `git switch develop` |
+| `conflicts` | Run `sync` first, then `git rebase upstream-mirror fix/thing`, and [resolve the conflict](runbook.md#resolve-a-conflict). `git diff upstream-mirror fix/thing` MUST show this change and nothing else. Then `git switch develop` |
 | `no issue draft ...`, `no PR draft ...` | Only with `--ready`. Write the file named, or rename yours to that |
 | `PR draft has no ... section`, `PR draft section ... is empty`, `PR draft still has template placeholders` | Only with `--ready`. Complete the draft. `pr_sections` in the [settings](#settings) lists the sections it needs |
 | `PR draft has no issue number` | Only with `--ready`. File the issue first, then put its number into the draft |

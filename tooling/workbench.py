@@ -892,6 +892,9 @@ class Workbench:
             say(f"Tagged {tag}")
         else:
             warn("no LKG tag was made, because a gate was skipped")
+        if args.resume:
+            say(f"Check your repair: 'git diff {self.git.short(target)} {c.branches.integration}' must show only what makes "
+                "this fork yours, such as its name, and no code of a patch")
         say(f"To take it into {c.branches.develop}: git switch {c.branches.develop} && git merge --no-edit {c.branches.integration}")
         if args.push:
             self.push(c.branches.integration, tag)
@@ -2305,8 +2308,10 @@ class Staged:
             + "".join(f"{line}\n" for line in causes[:10]) + (f"  and {len(causes) - 10} more\n" if len(causes) > 10 else "")
             + f"{self.target} was not touched. The merge waits in a folder of its own. To finish it:\n"
             + ("Above ======= is the text of the fork, below it that of upstream. Keep what the fork changed on purpose, "
-               "such as its name, and take in what is new upstream. The patches are not in this merge, and do not "
-               "belong in it: they are in develop.\n" if self.operation == "sync" else "")
+               "such as its name, and take in what is new upstream.\n"
+               f"NEVER put the code of a patch in here, even if it is to be kept: it is in {self.bench.config.branches.develop}, "
+               "and meets this update there.\n" if self.operation == "sync" else "")
+            + "Edit only the lines between the markers. NEVER write the whole file anew.\n"
             + self.steps("resolve the conflict in each file named above", "git commit --all --no-edit")
         )
 

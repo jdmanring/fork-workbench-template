@@ -169,7 +169,9 @@ Which side is whose depends on what was running. In a rebase it is the other way
 1. Go to the folder with the conflict. For `sync`, `build` and `release` it is the waiting folder, which the output names. Otherwise it is your clone.
 2. List the files: `git status --short`. Those marked `UU`, `AA`, `DU` or `UD` have a conflict. With `DU` or `UD`, one side deleted the file: keep it with `git add <file>`, or delete it with `git rm <file>`.
 3. Find out why the other side made its change. In a merge, `git log --merge --oneline --left-right` lists the commits, and `git show <commit>` has the reason for one.
-4. Edit each file until it does what both sides wanted, and delete the three marker lines. NEVER keep one side only to get rid of the conflict. In a `sync`, keep what the fork changed on purpose, such as its name, and take in what is new upstream. Your patches are not in that merge and do not belong in it: they are in `develop`.
+4. Edit only the lines between the markers, until they do what both sides wanted, and delete the three marker lines. NEVER write the whole file anew: that loses changes in the rest of it which Git has merged already. NEVER keep one side only to get rid of the conflict.
+
+   In a `sync`, keep what the fork changed on purpose, such as its name, and take in what is new upstream. NEVER put the code of a patch in there, even if you were asked to keep it. It is in `develop`, and meets the update in the next step.
 5. Run `git diff --check`. It MUST NOT print `leftover conflict marker`.
 6. Run `git add <file>` for each file, and finish what was running:
 
@@ -191,6 +193,16 @@ After `sync --continue`, the update is on `integration` only. Take it into `deve
 git switch develop
 git merge --no-edit integration
 ```
+
+Then look at the result. Tests do not notice a change that slipped in or got lost:
+
+| After | Run | It MUST show |
+|---|---|---|
+| `sync` | `git diff upstream-mirror integration` | What makes the fork yours, such as its name and settings, and no code of a patch |
+| `git merge --no-edit integration` | `git diff integration develop` | Your patches, and nothing else |
+| `git rebase upstream-mirror fix/thing` | `git diff upstream-mirror fix/thing` | The change of this patch, and nothing else |
+
+If it shows more, correct the file on that branch and commit.
 
 ## A push failed
 
