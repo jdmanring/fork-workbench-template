@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 James Manring. The license text is in docs/fork/LICENSE.
 """Random careless work in small forks, repaired with nothing but the steps that 'status' prints.
 
     python3 tooling/fuzz_workbench.py 200              # 200 forks, from a random seed

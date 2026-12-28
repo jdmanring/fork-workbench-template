@@ -1,0 +1,42 @@
+name: Report a fault
+description: A command failed, gave wrong advice, or did something you did not expect
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Found a security fault? [Report it in private](https://github.com/jdmanring/fork-workbench/security/advisories/new) instead. Everybody can read this form.
+        Take out names, addresses and keys that are not for everybody.
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you run?
+      description: Every command, in order.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What did it print?
+      description: All of the output, not only the last line.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions and system
+      description: Copy what these commands print.
+      placeholder: |
+        python3 tooling/workbench.py --version
+        python3 --version
+        git --version
+        uname -sr
+    validations:
+      required: true

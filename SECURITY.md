@@ -2,7 +2,7 @@
 
 ## Report a fault in private
 
-On the GitHub page of this project, open **Security** and choose **Report a vulnerability**. If that button is not there, [open an issue](https://github.com/jdmanring/fork-workbench/issues/new) that says only that you found a security fault. Leave out the details, and you get a private way to send them.
+[Open a private report](https://github.com/jdmanring/fork-workbench/security/advisories/new) on GitHub. Only the maintainer can read it. Do not open an issue for a security fault, as everybody can read that.
 
 Say which version you use (`python3 tooling/workbench.py --version`), what an attacker has to control, and what happens then.
 
