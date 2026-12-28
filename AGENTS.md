@@ -9,6 +9,7 @@ Fork Workbench helps a person maintain a **fork**: their own version of somebody
 | To set up a fork | Do steps 1 to 6 below, in this order, and skip none |
 | To work in a fork that is set up: change, update, release | Run `cd /path/to/fork && git show develop:docs/fork/README.md`, and follow that page instead of this one |
 | A copy that stays identical to upstream | They do not need this. The "Sync fork" button on GitHub does it |
+| To report a way to attack Fork Workbench or its users | Help to fill in the [private form](https://github.com/jdmanring/fork-workbench/security/advisories/new). NEVER open an issue for it: everybody can read those |
 | To change Fork Workbench itself | Read [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 A fork is set up if `cd /path/to/fork && git show integration:workbench.toml` prints settings.
@@ -48,6 +49,8 @@ Put it beside the fork, not into it:
 git clone https://github.com/jdmanring/fork-workbench /path/to/fork-workbench
 cd /path/to/fork && python3 /path/to/fork-workbench/tooling/workbench.py init --upstream https://github.com/example/widget
 ```
+
+If `git remote -v` in the fork shows the original project already, under a name such as `original`, end the second command with `init --remote original` instead.
 
 The output MUST contain `Created upstream-mirror` and `Created develop.` It names the gates that it found. The person's own branches have not changed.
 

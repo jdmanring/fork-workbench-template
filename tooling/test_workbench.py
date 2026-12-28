@@ -3682,6 +3682,22 @@ class WalkthroughTest(ForkCase):
         self.assertIn("git show develop:docs/fork/README.md", self.git("show", "develop:AGENTS.md", cwd=fork))
         self.assertEqual(self.git("for-each-ref", cwd=clone), pushed, "the page publishes nothing")
 
+    def test_the_setup_in_the_readme_works_as_it_is_written(self) -> None:
+        page = (TOOL.parents[1] / "README.md").read_text(encoding="utf-8")
+        page = page[page.index("## Set up a fork"):page.index("## If it fails")]
+        work, gate = self.tmp / "work", re.findall(r"^```toml\n(.*?)^```$", page, re.DOTALL | re.MULTILINE)[0]
+        self.git("clone", "-q", str(self.tmp / "widget-fork"), str(work / "widget"), cwd=self.tmp)
+        script = "".join(re.findall(r"^```bash\n(.*?)^```$", page, re.DOTALL | re.MULTILINE))
+        script = script.replace("<your clone of your fork>", "widget").replace("<address of the original project>", "https://github.com/example/widget")
+        # What the reader does in the settings: leave what is there, and end the file with the gate.
+        script = script.replace("git switch integration\n", f"git switch integration\ncat >> workbench.toml <<'END'\n{gate}END\n")
+        done = subprocess.run(["bash", "-e", "-c", script], cwd=work, env=self.env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        for shown in ("Created upstream-mirror", "Created develop.", "passed: test", "integration -> develop: 0 commits waiting", "newest LKG: LKG-start"):
+            self.assertIn(shown, done.stdout)
+        self.assertNotIn("warning:", done.stdout)
+
     def test_the_messages_on_the_first_pages_exist(self) -> None:
         code, rows = re.sub(r"\{[^{}]*\}", " ", TOOL.read_text(encoding="utf-8")), []
         for name, heading in (("AGENTS.md", "## If a command fails\n"), ("README.md", "## If it fails\n")):

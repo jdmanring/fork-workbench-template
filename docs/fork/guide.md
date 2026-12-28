@@ -322,7 +322,7 @@ It asks before it removes anything. Where nobody can answer, such as in a script
 | `no issue draft ...`, `no PR draft ...` | Only with `--ready`. Write the file named, or rename yours to that |
 | `PR draft has no ... section`, `PR draft section ... is empty`, `PR draft still has template placeholders` | Only with `--ready`. Complete the draft. `pr_sections` in the [settings](#settings) lists the sections it needs |
 | `PR draft has no issue number` | Only with `--ready`. File the issue first, then put its number into the draft |
-| `gate ... fails on upstream plus this branch` | Only with `--ready`. The patch is broken, or it needs another change of the fork. Repair it, or [base it on the patch that it needs](#a-patch-that-builds-on-another) |
+| `gate ... fails on upstream plus this branch` | Only with `--ready`. The patch is broken, or it needs another change of the fork. Repair and commit on `fix/thing`, or [base it on the patch that it needs](#a-patch-that-builds-on-another). Then `git switch develop`, and run `check --ready fix/thing` again |
 | `landed` | Read the note. If it says that the branch can go, delete it and its drafts |
 | `upstream took it and then reverted it` | Read upstream's reason for the revert before you file it again |
 | `N of M commits already upstream` | `git rebase upstream-mirror fix/thing` drops them |

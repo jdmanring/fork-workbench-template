@@ -4,7 +4,7 @@ Keep your own version of somebody else's project, and still take in every update
 
 [![Tests on main](https://github.com/jdmanring/fork-workbench/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/jdmanring/fork-workbench/actions/workflows/test.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Such a version is called a **fork**, and the original project is called **upstream**.
+A version like that is called a **fork**. The original project is called **upstream**.
 
 - **Take in upstream.** New code is merged, checked by your own tests, and accepted only if they pass.
 - **Keep each change separate.** Each one is a branch of its own, ready to be sent to upstream.
@@ -25,7 +25,7 @@ It is a method, written down step by step, and one Python script that does the e
 - The script works on Linux and macOS, and every command is tested there.
 - Windows is untested.
 - The scheduled update on GitHub is tested only by running its steps on local repositories. It has not yet run in a real fork.
-- There is no numbered release yet. You use the newest state of `main`.
+- There is no numbered release yet. You use the newest state of `main`, which calls itself 0.1.0, the first release to come.
 
 ## When to use something else
 
@@ -61,7 +61,21 @@ python3 ../fork-workbench/tooling/workbench.py init --upstream <address of the o
 
 You see `Created upstream-mirror` and `Created develop.` Your existing branches stay as they are.
 
-**3. Choose your gates.** A **gate** is a command that must succeed before a branch moves, such as a build or a test. Run `git switch integration`, write the gates into `workbench.toml`, and try them:
+**3. Choose your gates.** A **gate** is a command that must succeed before a branch moves, such as a build or a test. They are in `workbench.toml` on the branch `integration`:
+
+```bash
+git switch integration
+```
+
+Open `workbench.toml`. Leave what is there, and make sure that it ends with the commands that build or test your project, in this form:
+
+```toml
+[[gate]]
+name = "test"
+run = "python3 -P -m unittest"
+```
+
+Then try them:
 
 ```bash
 python3 tooling/workbench.py gates
