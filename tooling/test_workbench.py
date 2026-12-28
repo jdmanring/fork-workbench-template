@@ -1041,6 +1041,113 @@ class ReadyTest(PatchCase):
         self.configure(name_gate)
         self.assertIn("every gate is fork_only", self.fails("check", "--ready", "fix/a"))
 
+class TwinTest(PatchCase):
+    """A patch adds code that looks like the code beside it, and upstream then changes that code.
+
+    Git merges the patch a second time without a conflict, and the code is there twice."""
+
+    @staticmethod
+    def source(first: str, *more: str) -> str:
+        def part(mark: str) -> str:
+            bodies = {"start": f"{mark}();\n\treturn 0;", "flush": f"{mark}_flush();\n\treturn 0;", "fd": "return 1;", "timeout": "return -1;"}
+            return "".join(f"int {name}(void)\n{{\n\t{body}\n}}\n\n" for name, body in bodies.items())
+        return f"#if A\n{part('a').replace('a_flush', first)}" + "".join(f"#elif {name}\n{part(name)}" for name in more) + "#endif\n"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.upstream({"x.c": self.source("old")})
+        self.git("fetch", "-q", "upstream")
+        self.git("branch", "-f", "upstream-mirror", "upstream/main")
+        for name in ("integration", "develop"):
+            self.git("switch", "-q", name)
+            self.git("merge", "-q", "--no-edit", "upstream-mirror" if name == "integration" else "integration")
+        self.patch("fix/b", {"x.c": self.source("old", "B")})
+        self.git("switch", "-q", "develop")
+
+    def test_git_does_it(self) -> None:
+        """If Git no longer does this, the other tests here prove nothing."""
+        self.commit({"x.c": self.source("new")}, "nearby")
+        self.git("cherry-pick", "fix/b")
+        self.git("merge", "-q", "--no-edit", "fix/b")
+        self.assertEqual((self.fork / "x.c").read_text().count("#elif B"), 2)
+
+    def test_check_finds_it_in_develop(self) -> None:
+        self.upstream({"x.c": self.source("new")})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.assertRegex(self.ok("check"), r"`fix/b` *\| applies *\| 1 *\| no ")
+        self.git("cherry-pick", "fix/b")
+        self.assertRegex(self.ok("check"), r"`fix/b` *\| applies *\| 1 *\| yes ")
+        self.git("revert", "--no-edit", "HEAD")
+        self.assertRegex(self.ok("check"), r"`fix/b` *\| applies *\| 1 *\| no ")
+
+    def test_a_patch_that_removes_such_code_is_not_taken_for_done(self) -> None:
+        self.upstream({"x.c": self.source("old", "B")})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.patch("fix/less", {"x.c": self.source("old")})
+        self.git("branch", "-D", "fix/b")
+        self.git("switch", "-q", "develop")
+        self.upstream({"x.c": self.source("new", "B")})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.assertRegex(self.ok("check"), r"`fix/less` *\| applies *\| 1 *\| no ")
+        self.assertIn("merged: fix/less", self.ok("build"))
+        self.assertNotIn("#elif B", self.show("candidate:x.c"))
+
+    def test_upstream_took_it_and_changed_the_code_beside_it(self) -> None:
+        self.git("cherry-pick", "fix/b")
+        self.upstream({"x.c": self.source("old", "B")}, "the same, squashed")
+        self.upstream({"x.c": self.source("new", "B")})
+        output = self.ok("sync")
+        self.assertRegex(self.ok("check"), r"`fix/b` *\| landed ")
+        output = self.ok("build")
+        self.assertIn("has nothing to add: fix/b", output)
+        self.assertEqual(self.show("candidate:x.c").count("#elif B"), 1)
+
+    def assert_repaired(self) -> None:
+        for _ in range(3):
+            steps = re.findall(r"^  \d+\. (.+)$", self.ok("status").partition("To put it right:")[2], re.MULTILINE)
+            if not steps:
+                break
+            for step in steps:
+                subprocess.run(["bash", "-ec", step], cwd=self.fork, env=self.env, check=True, capture_output=True)
+        self.assertNotIn("warning:", self.ok("status"))
+        self.assertEqual(self.show("develop:x.c") + "\n", self.source("new", "B"))
+        self.assertEqual(self.show("integration:x.c") + "\n", self.source("new", "B"))
+
+    def test_status_says_how_to_merge_what_upstream_took(self) -> None:
+        self.git("cherry-pick", "fix/b")
+        self.upstream({"x.c": self.source("old", "B")}, "the same, squashed")
+        self.upstream({"x.c": self.source("new", "B")})
+        output = self.ok("sync")
+        self.assertIn("would get, with a plain merge of integration, the code of a commit twice", output)
+        self.assert_repaired()
+
+    def test_status_repairs_code_that_is_there_twice(self) -> None:
+        self.git("cherry-pick", "fix/b")
+        self.upstream({"x.c": self.source("old", "B")}, "the same, squashed")
+        self.upstream({"x.c": self.source("new", "B")})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.assertEqual(self.show("develop:x.c").count("#elif B"), 2)
+        self.assertIn("develop has the code of a commit twice", self.ok("status"))
+        self.assert_repaired()
+
+    def test_status_repairs_a_patch_picked_and_merged(self) -> None:
+        self.upstream({"x.c": self.source("new")})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.git("cherry-pick", "fix/b")
+        self.git("merge", "-q", "--no-edit", "fix/b")
+        self.assertEqual(self.show("develop:x.c").count("#elif B"), 2)
+        self.assertIn("develop has the code of a commit twice", self.ok("status"))
+        for step in re.findall(r"^  \d+\. (.+)$", self.ok("status"), re.MULTILINE):
+            subprocess.run(["bash", "-ec", step], cwd=self.fork, env=self.env, check=True, capture_output=True)
+        self.assertEqual(self.show("develop:x.c") + "\n", self.source("new", "B"))
+        self.assertNotIn("warning:", self.ok("status"))
+
+
 class BuildTest(PatchCase):
     def test_builds_from_integration_and_every_patch(self) -> None:
         self.patch("fix/a", {"a.txt": "x\n"})

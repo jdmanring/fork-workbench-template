@@ -45,7 +45,7 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 | `no result within N s` | The gate hung, or needs a higher `timeout`. |
 | `develop has taken commits of upstream without sync` | Somebody ran `git merge` or `git pull` with an upstream branch. Do the numbered steps. If the merge had changed files of the fork, the first step puts them back |
 | `this merge deletes N of M files` | Look at the waiting folder. Continue with `--continue --allow-deletions`, or drop it with `--abort`. |
-| `rewrote its history` | Compare with `git log --oneline --left-right upstream-mirror...upstream/main`. If the commits marked `<` are yours, someone committed to the mirror: move them to a patch branch. Otherwise ask upstream why, then use `--allow-rewrite`. |
+| `rewrote its history` | Compare with `git log --oneline --left-right upstream-mirror...upstream/main`, or `upstream/master` if that is its branch. If the commits marked `<` are yours, someone committed to the mirror: move them to a patch branch. Otherwise ask upstream why, then use `--allow-rewrite`. |
 | `has commits that 'build' did not make` | Someone worked on `candidate`. Rename that branch, move the commits to patch branches, and build again. |
 | `this merge changes protected files` | If the repair did not need that, restore them before you publish: on `integration`, `git checkout integration@{1} -- <file>`, then commit. |
 | `has uncommitted work` | Commit in the folder named. A hook of upstream that cannot run there can be skipped with `git commit --no-verify`; the gates still run. |
@@ -71,6 +71,7 @@ Do the numbered steps as they are, one after the other. Put a name for `<name>`,
 | `cannot tell whether careless work was left behind` | The command itself has done its work. The rest of the message says what Git could not read, such as a branch without a common history with upstream |
 | `is behind origin/integration` | Somebody has published newer work. The step takes it over. Without it, their work would look like changes that belong nowhere |
 | `has stopped in this checkout` | A `git merge`, `cherry-pick`, `revert` or `rebase` met a conflict, and nobody has finished it. Finish it, or drop it with the command shown. A merge `with commits of upstream` is always dropped: use `sync` for that |
+| `the code of a commit twice` | A change is in `develop` or `integration` already, and a merge adds it again without a conflict. Git does this when the change looks like the code beside it and that code has changed since. Run the steps shown; they take the older copy out |
 | `changed the same lines in` | `develop` and `integration` have different text in the same place. Merge `integration` into `develop`, and keep what both want. Until then a rebuild would take the text of `integration` alone |
 | `reverted a merge of develop or of a patch` | Somebody merged the wrong branch into `integration` and undid that with `git revert`. The next merge of `integration` would undo the same work in `develop`. The steps let `develop` keep it |
 | `has work that develop does not have` | A [hotfix](guide.md#hotfix) is on `main` alone, so the bug is still in `develop`. The steps make it a patch and give it to `develop` |

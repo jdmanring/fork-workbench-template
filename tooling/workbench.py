@@ -355,6 +355,30 @@ class Git:
         sides = [self.commit_tree(f"{side}^{{tree}}", start) for side in (onto, after)]
         return self.merge_tree(sides[0], sides[1])
 
+    def holds(self, before: str, after: str, target: str) -> bool:
+        """Whether a commit has the change between two others already, by content.
+
+        A merge that adds nothing shows it. But if the change looks like the code beside it, and that code has changed since,
+        Git adds it a second time without a conflict. Then it is there if taking it out and putting it back changes nothing,
+        and if the lines that it adds are there. A change that only removes lines passes the first test when it is missing."""
+        content = self.out("rev-parse", f"{target}^{{tree}}")
+        tree, conflicts = self.carry(before, after, target)
+        if conflicts or tree == content:
+            return not conflicts
+        without, conflicts = self.carry(after, before, target)
+        if conflicts or without == content or self.carry(before, after, without) != (content, []):
+            return False
+        blocks = 0
+        for path in self.paths("diff", "--no-renames", "--name-only", "-z", before, after):
+            new, now = (self.run("show", f"{side}:{path}", check=False).stdout for side in (after, target))
+            lines = new.split("\n")
+            for _, _, first, last in self.hunks(before, after, path):
+                block = "\n".join(lines[first:last])
+                blocks += bool(block.strip())
+                if now.count(block) < new.count(block):
+                    return False
+        return blocks > 0
+
     def unmerged(self) -> list[str]:
         return self.paths("diff", "--name-only", "--diff-filter=U", "-z")
 
@@ -950,7 +974,7 @@ class Workbench:
         # A squashed or rebased pull request leaves other hashes behind, so compare content.
         present = [line.startswith("-") for line in git.lines("cherry", upstream, commit)]
         taken = bool(present) and all(present)
-        if not patch.conflicts and tree == git.out("rev-parse", f"{upstream}^{{tree}}"):
+        if not patch.conflicts and (tree == git.out("rev-parse", f"{upstream}^{{tree}}") or git.holds(base[0], commit, upstream)):
             patch.state, patch.landed_note = "landed", "upstream has it; the branch can go"
             return patch
         if patch.conflicts and taken:
@@ -1033,7 +1057,7 @@ class Workbench:
             tree, conflicts = self.git.merge_tree(develop, base)
             if not conflicts:
                 develop = self.git.commit_tree(tree, develop, base)
-        if self.adds_nothing(develop, commit):
+        if self.adds_nothing(develop, commit) or (base and self.git.holds(base, commit, develop)):
             return "yes"
         if not self.git.merge_tree(develop, commit)[1]:
             return "no"  # Also a patch that develop took and then reverted.
@@ -1125,6 +1149,7 @@ class Workbench:
                 f"{b.candidate} has commits that 'build' did not make. Move them to a branch of their own, "
                 f"then delete {b.candidate}: git branch -m {b.candidate} <new name>"
             )
+        mirror = self.find(b.mirror) or self.config.upstream_ref
         merged: list[tuple[str, str, str]] = []  # Branch, its commit, and the merge of it.
         left_out: list[str] = []
         conflicting = False
@@ -1135,7 +1160,8 @@ class Workbench:
                     left_out.append(name)
                     say(f"  LEFT OUT: {name}, {b.integration} merged it and took it out again. Renew it: {self.renewal(name)}")
                     continue
-                if self.git.is_ancestor(commit, staged.tree.out("rev-parse", "HEAD")):
+                head = staged.tree.out("rev-parse", "HEAD")
+                if self.git.is_ancestor(commit, head) or self.git.holds(self.git.out("merge-base", mirror, commit), commit, head):
                     say(f"  has nothing to add: {name}")
                     continue
                 conflicts = merge_commit(staged.tree, base, commit, f"Merge {name}", self.config.protected)
@@ -1413,7 +1439,7 @@ class Repairs:
         if self.mirror is None or self.integration is None or self.develop is None:
             return
         for check in (self.unfinished, self.uncommitted, self.behind, self.on_mirror, self.merged_by_hand, self.waiting_revert, self.waiting_conflict,
-                      self.unchecked, self.moved, self.in_integration, self.taken_back, self.only_released, self.strays):
+                      self.twice, self.unchecked, self.moved, self.in_integration, self.taken_back, self.only_released, self.strays):
             problem = check()
             if problem and problem.steps:
                 if check not in (self.unfinished, self.uncommitted) and self.edited():
@@ -1578,6 +1604,30 @@ class Repairs:
              "in each of these files, keep what both sides want, then 'git add' them and 'git commit --no-edit'"],
         )
 
+    def twice(self) -> Problem | None:
+        """Git merges a change a second time if upstream took it too, or if it was both picked and merged, and the code beside it has changed."""
+        git, develop, integration = self.git, self.develop or "", self.integration or ""
+        waiting = not git.is_ancestor(integration, develop)
+        merged = git.merge_tree(develop, integration)[0]
+        # Not 'versions': of a commit that was picked and merged, often only one of the two can be taken out.
+        for sha in git.lines("rev-list", "--no-merges", develop, "--not", integration, self.mirror or "", self.upstream):
+            without, conflicts = git.carry(sha, f"{sha}^", merged)
+            if conflicts or without == merged or not git.holds(f"{sha}^", sha, without):
+                continue
+            merge = f"git merge --no-edit {self.b.integration}"
+            where = f"{self.git.out('log', '-1', '--format=%h %s', sha)}, in {some(self.changes(sha))}"
+            text = (f"{self.b.develop} {f'would get, with a plain merge of {self.b.integration},' if waiting else 'has'} the code of a commit twice: "
+                    f"{where}. Git does this when upstream took the change too, or when it was both picked and merged, "
+                    "and the code beside it has changed.")
+            left, unclear = git.carry(sha, f"{sha}^", develop)
+            result, conflicts = git.merge_tree(git.commit_tree(left, develop), integration)
+            if not unclear and not conflicts and result != merged and git.holds(f"{sha}^", sha, result):
+                steps = [f"git switch {self.b.develop} && git revert --no-edit {git.short(sha)}"]
+                return Problem(text, [*steps, merge] if waiting else steps)
+            by_hand = "in the files named, delete one of the two copies, then git commit -am 'Remove the second copy'"
+            return Problem(text, [f"git switch {self.b.develop}" + (f" && {merge}" if waiting else ""), by_hand])
+        return None
+
     def unchecked(self) -> Problem | None:
         """Upstream merged into integration with Git alone: no gate ran, and no file was protected."""
         name, tags = self.b.integration, self.bench.known_good()
@@ -1633,9 +1683,8 @@ class Repairs:
         return [sha for sha in own if sha not in merges | copies], foreign
 
     def has(self, target: str, commit: str) -> bool:
-        """Whether the target has the change of this one commit already, by content."""
-        tree, conflicts = self.git.carry(f"{commit}^", commit, target)
-        return not conflicts and tree == self.git.out("rev-parse", f"{target}^{{tree}}")
+        """Whether the target has the change of this one commit already."""
+        return self.git.holds(f"{commit}^", commit, target)
 
     def moved(self) -> Problem | None:
         """Upstream cannot take a patch that brings commits of the fork along."""
@@ -1770,8 +1819,8 @@ class Repairs:
 
         def took(name: str, sha: str) -> str | None:
             """The commit as develop has it, if it does."""
-            tree, conflicts = git.carry(f"{sha}^", sha, current)
-            if not conflicts and tree == git.out("rev-parse", f"{current}^{{tree}}"):
+            conflicts = git.carry(f"{sha}^", sha, current)[1]
+            if self.has(current, sha):
                 return sha
             # Where a file has the same content as another one, Git can see a rename and a conflict.
             if conflicts and not git.paths("diff", "--no-renames", "--name-only", "-z", sha, current, "--", *self.changes(sha)):
@@ -1792,13 +1841,15 @@ class Repairs:
         for (name, mine), sha in zip(commits, has, strict=True):
             if sha is None:
                 continue
+            taken[name] = self.patches[name]
+            if self.has(built, sha):
+                continue
             tree, conflicts = git.carry(f"{sha}^", sha, built)
             if conflicts and sha != mine:  # The conflict in develop can have been with stray work, which built does not have.
                 other, still = git.carry(f"{mine}^", mine, built)
                 tree, conflicts = (tree, conflicts) if still else (other, still)
             # Somebody has settled a conflict by hand in develop, so there any content can be right. 'build' says how to go on.
             built = git.commit_tree(git.settle(tree, conflicts, current) if conflicts else tree)
-            taken[name] = self.patches[name]
         # A build keeps the fork's own files as integration has them, also where a patch changes one.
         paths = git.paths("diff", "--no-renames", "--name-only", "-z", built, current)
         waiting = git.paths("diff", "--no-renames", "--name-only", "-z", integration, current)

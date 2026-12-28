@@ -99,7 +99,7 @@ git cherry-pick fix/first..fix/second
 `check` counts the commits of both for `fix/second`. Keep both branches: upstream gets `fix/first` first. To bring them up to date with upstream, rebase the last one, which moves the others along:
 
 ```bash
-git rebase --update-refs upstream/main fix/second
+git rebase --update-refs upstream-mirror fix/second
 git switch develop
 ```
 
@@ -189,7 +189,7 @@ python3 tooling/workbench.py check
 
 This publishes nothing. If the result is to be published, use `sync --push` in place of `sync`, and `git push origin develop` at the end.
 
-NEVER use `git merge upstream/main` or `git pull upstream` instead. That skips the gates and the protection of the fork's own files, and `release` refuses the result.
+NEVER use `git merge upstream/main` (or `upstream/master`) or `git pull upstream` instead. That skips the gates and the protection of the fork's own files, and `release` refuses the result.
 
 `sync` prepares the merge in a folder of its own under `~/.cache/fork-workbench/`, a Git worktree, and runs the gates there. It moves `integration` only when all blocking gates pass, and then tags it `LKG-<date>-<time>` in UTC.
 
@@ -251,7 +251,7 @@ python3 tooling/workbench.py rollback --tag LKG-20260803-203600
 
 | Finding | What to do |
 |---|---|
-| `conflicts` | `git rebase upstream/main fix/thing`, then `git switch develop` |
+| `conflicts` | Run `sync` first, then `git rebase upstream-mirror fix/thing` and `git switch develop` |
 | `no issue draft ...`, `no PR draft ...` | Only with `--ready`. Write the file named, or rename yours to that |
 | `landed` | Read the note. If it says that the branch can go, delete it and its drafts |
 | `took it and then reverted it` | Read upstream's reason for the revert before you file it again |
@@ -516,6 +516,7 @@ fork_only = true
 - Verify the lockfile first, with a command that cannot change it: `npm ci`, `pnpm install --frozen-lockfile`, `uv lock --check`, `cargo check --locked`.
 - Use the linter and the test runner upstream uses. If upstream does not pass its own linter, set `blocking = false` rather than removing the gate.
 - The checkout is new each time, so a gate has to install what it needs. The package managers' own caches keep this fast. `$WORKBENCH_ROOT` is the checkout the command was started from, for example for a virtual environment: `"$WORKBENCH_ROOT/.venv/bin/python" -P -m pytest`. The `-P` keeps Python from importing a file that upstream put in the checkout (or one that the gate wrote there), under a name of a module that the command imports. A gate that upstream can add files to MUST write it in every Python command.
+- See a new gate fail once. Break what it checks, commit, run `gates`, and take the commit back with `git reset --hard HEAD~1`. A test command can pass without testing anything: `make check` does in a folder that has no tests. A gate that passes in 0.0 seconds is suspect.
 - In `a | b` the shell reports only the result of `b`. Do not pipe a test run into another command.
 - `CI=true` is set unless the environment already has a value.
 

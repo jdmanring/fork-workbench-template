@@ -270,7 +270,7 @@ git merge --no-edit integration
 
 A failed gate is repaired in the same way. To drop the update instead, run `python3 tooling/workbench.py sync --abort`.
 
-**`check` says that a patch `conflicts`.** The patch was written for an older version. Bring it up to date with `git rebase upstream/main fix/empty-name`, then `git switch develop`.
+**`check` says that a patch `conflicts`.** The patch was written for an older version. Bring it up to date with `git rebase upstream-mirror fix/empty-name`, then `git switch develop`.
 
 **`git merge --no-edit integration` stops in `develop`.** It is the same patch, meeting the same change. The runbook has the commands, under [Git refused](runbook.md#git-refused).
 
