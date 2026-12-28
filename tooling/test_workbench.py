@@ -779,6 +779,10 @@ class PatchCase(ForkCase):
         self.git("switch", "-q", before)
         return sha
 
+    def halfway(self, *command: str) -> None:
+        done = subprocess.run(["git", *command], cwd=self.fork, env=self.env, capture_output=True, check=False)
+        self.assertNotEqual(done.returncode, 0)
+
     def shell(self, script: str) -> None:
         done = subprocess.run(["bash", "-e", "-c", script], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -1448,8 +1452,8 @@ class TwinTest(PatchCase):
         self.git("cherry-pick", "fix/second")
         self.assertNotIn("twice", self.ok("status"))
 
-    def rebase_a_patch_from_develop(self, *, undo: bool) -> None:
-        """Its branch then has the commits of develop, and among them fix/b twice."""
+    def rebase_a_patch_from_develop(self, *, undo: bool) -> str:
+        """Its branch then has the commits of develop, and among them fix/b twice. Moving it must not change what the patch does."""
         self.upstream({"x.c": self.source("new")})
         self.ok("sync")
         self.git("merge", "-q", "--no-edit", "integration")
@@ -1460,18 +1464,50 @@ class TwinTest(PatchCase):
         self.patch("fix/late", {"late.txt": "x\n"}, start="develop")
         self.git("rebase", "-q", "upstream-mirror", "fix/late")
         self.git("switch", "-q", "develop")
+        before = self.show("fix/late:x.c")
         output = self.ok("status")
         self.assertIn("fix/late contains commits of the fork", output)
         for step in re.findall(r"^  \d+\. (.+)$", output.partition("To put it right:")[2], re.MULTILINE):
             subprocess.run(["bash", "-ec", step], cwd=self.fork, env=self.env, check=True, capture_output=True)
-        self.assertEqual(self.show("fix/late:x.c").count("#elif B"), 1)
-        self.assertEqual(self.show("fix/late:late.txt"), "x")
+        self.assertEqual((self.show("fix/late:x.c"), self.show("fix/late:late.txt")), (before, "x"))
+        return output
 
-    def test_moving_a_patch_does_not_pick_a_commit_twice(self) -> None:
-        self.rebase_a_patch_from_develop(undo=False)
+    def test_moving_a_patch_says_that_a_commit_is_there_twice(self) -> None:
+        output = self.rebase_a_patch_from_develop(undo=False)
+        self.assertEqual(self.show("fix/late:x.c").count("#elif B"), 2)
+        self.assertRegex(output, r"\w+ makes the same change as \w+\. If the patch wants it only once, leave \w+ out of the cherry-pick\.")
 
     def test_moving_a_patch_keeps_a_change_that_was_undone_and_made_again(self) -> None:
-        self.rebase_a_patch_from_develop(undo=True)
+        self.assertNotIn("the same change", self.rebase_a_patch_from_develop(undo=True))
+
+    def test_moving_a_patch_keeps_the_same_line_in_two_places(self) -> None:
+        """Two checks can be equal and both right, so status only says so."""
+        self.git("switch", "-q", "-c", "fix/late", "develop")
+        for content in ("start\nend\n", "start\n\treturn -1;\nend\n", "start\n\treturn -1;\nend\n\treturn -1;\n"):
+            self.commit({"late.txt": content}, "check")
+        self.git("switch", "-q", "develop")
+        before = self.show("fix/late:late.txt")
+        self.follow_steps(self.ok("status"))
+        self.assertEqual(self.show("fix/late:late.txt"), before)
+
+    def test_code_that_another_patch_has_is_not_moved(self) -> None:
+        """Squashed, and with other code beside it, the code of fix/b looks like work of nobody. In fix/late it would come twice."""
+        self.git("merge", "-q", "--squash", "fix/b")
+        self.git("commit", "-q", "-m", "squash")
+        self.upstream({"x.c": self.source("new")})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.patch("fix/late", {"x.c": self.source("new", "C")})
+        self.halfway("cherry-pick", "fix/late")
+        (self.fork / "x.c").write_text(self.source("new", "B", "C"))
+        self.shell("git add x.c && GIT_EDITOR=true git cherry-pick --continue")
+        for _ in range(4):
+            output = self.ok("status")
+            if "To put it right" not in output:
+                break
+            self.follow_steps(output)
+        self.assertEqual(self.show("fix/late:x.c"), self.source("new", "C").strip())
+        self.assertIn("or a patch has them already: x.c.", output)
 
     def test_moving_a_patch_keeps_what_it_took_out_again(self) -> None:
         """Upstream does not have the line either, but without the second commit the patch would get it back."""
@@ -1979,10 +2015,6 @@ class RepairTest(PatchCase):
         self.git("branch", "-f", "main", "upstream-mirror")
         self.git("switch", "-q", "develop")
 
-    def halfway(self, *command: str) -> None:
-        done = subprocess.run(["git", *command], cwd=self.fork, env=self.env, capture_output=True, check=False)
-        self.assertNotEqual(done.returncode, 0)
-
     def test_edits_on_develop_get_a_branch(self) -> None:
         (self.fork / "app.txt").write_text("mine\n")
         (self.fork / "new.txt").write_text("mine\n")
@@ -2064,6 +2096,17 @@ class RepairTest(PatchCase):
         self.settle()
         self.assertEqual(self.git("status", "--short"), "")
         self.assertEqual(self.show("develop:README.md"), "own")
+
+    def test_a_merge_with_upstream_that_stopped_after_a_sync(self) -> None:
+        """integration has these commits by now, but develop would get the README of upstream."""
+        self.upstream({"README.md": "of upstream\n"})
+        self.ok("sync")
+        done = subprocess.run(["git", "merge", "--no-edit", "upstream/main"], cwd=self.fork, env=self.env, capture_output=True, check=False)
+        self.assertEqual(done.returncode, 1)
+        output = self.ok("status")
+        self.assertIn("Do not finish it", output)
+        self.settle()
+        self.assertNotIn("of upstream", self.show("develop:README.md"))
 
     def test_the_same_lines_on_develop_and_integration(self) -> None:
         """In silence, the rebuild would take the text of integration, and the text of develop would be lost."""

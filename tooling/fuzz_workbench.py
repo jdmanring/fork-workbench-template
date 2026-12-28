@@ -368,13 +368,13 @@ class Run:
                 return None
             self.log.append(output[output.index("warning:"):].partition("\n")[0])
             steps = re.findall(r"^  \d+\. (.+)$", output, re.MULTILINE)
-            if "By hand, as they build on other changes" in output and not steps:
+            if "By hand, as " in output and not steps:
                 return None  # Nothing is silent here, and a person has to look.
             if not steps:
                 return f"no steps: {output[output.index('warning:'):]}"
             if "delete the copy that is not wanted" in output and "in guard.c" in output and self.guarded_once():
                 return "status calls a second copy what is none"
-            if "<those that belong to it" in output or "delete the copy that is not wanted" in output or "delete one of the two copies" in output or "different versions of the same" in output:
+            if "<those that belong to it" in output or "delete the copy that is not wanted" in output or "delete one of the two copies" in output or "different versions of the same" in output or "makes the same change as" in output:
                 self.by_hand = True
                 return None  # A person has to look. Nothing is lost meanwhile.
             for step in steps:
@@ -419,7 +419,7 @@ class Run:
             return f"lost from every branch: {lost}"
         if "upstream mark" in fork.git("show", "develop:README.md"):
             return "develop has the README of upstream"
-        if re.search("<those that belong to it|By hand, as they build", fork.tool("status")[1]):
+        if re.search("<those that belong to it|By hand, as ", fork.tool("status")[1]):
             return None
         if problem := self.follow_build():
             return problem

@@ -1586,8 +1586,8 @@ class Repairs:
         """In the middle of a merge, every command of another repair stops."""
         folder = Path(self.git.out("rev-parse", "--absolute-git-dir"))
         merged, branch = self.git.commit("MERGE_HEAD"), self.git.out("branch", "--show-current")
-        if (merged and self.upstream and self.integration and branch in (self.b.develop, self.b.integration, self.b.release)
-                and self.git.is_ancestor(merged, self.upstream) and not self.git.is_ancestor(merged, self.integration)):
+        if (merged and self.upstream and merged != self.integration and branch in (self.b.develop, self.b.integration, self.b.release)
+                and self.git.is_ancestor(merged, self.upstream)):
             return Problem(f"A 'git merge' with commits of upstream has stopped in this checkout, on {branch}. Do not finish it: "
                            "only 'sync' protects the files of the fork and runs the gates.", ["git merge --abort"])
         marks = {"merge": "MERGE_HEAD", "cherry-pick": "CHERRY_PICK_HEAD", "revert": "REVERT_HEAD", "rebase": "rebase-merge"}
@@ -1822,11 +1822,16 @@ class Repairs:
             text = (f"{name} contains commits of the fork, so upstream cannot take it. Somebody started it from {self.b.integration} "
                     f"or {self.b.develop}, or merged or rebased it.")
             chosen: list[str] = []
+            note = ""
             state = self.mirror or ""  # As the picks build it up. A commit that takes something out again counts, though upstream never had it.
             for sha in reversed(own):
-                if not self.has(state, sha) and not any(self.again(old, sha) for old in chosen):
-                    chosen.append(sha)
-                    state = self.git.commit_tree(self.git.carry(f"{sha}^", sha, state)[0], state)
+                if self.has(state, sha):
+                    continue
+                if old := next((old for old in chosen if self.again(old, sha)), None):  # Two equal checks can both be right, so a person decides.
+                    note += (f"{self.git.short(sha)} makes the same change as {self.git.short(old)}. "
+                             f"If the patch wants it only once, leave {self.git.short(sha)} out of the cherry-pick.\n")
+                chosen.append(sha)
+                state = self.git.commit_tree(self.git.carry(f"{sha}^", sha, state)[0], state)
             picks = " ".join(self.git.short(sha) for sha in chosen)
             more = []
             for merge in self.git.lines("rev-list", "--first-parent", "--merges", "--reverse", commit, "--not", self.mirror or "", self.upstream):
@@ -1854,7 +1859,7 @@ class Repairs:
                 [f"git switch --detach {self.b.mirror}" + (f" && git cherry-pick {picks}" if picks else ""),
                  *more,
                  f"git branch -f {shlex.quote(name)} HEAD && git switch {self.b.develop}"],
-                "If step 1 stops with CONFLICT, edit the files, 'git add' them, run 'GIT_EDITOR=true git cherry-pick --continue', "
+                note + "If step 1 stops with CONFLICT, edit the files, 'git add' them, run 'GIT_EDITOR=true git cherry-pick --continue', "
                 "and go on with step 2.",
             )
         return None
@@ -2093,7 +2098,7 @@ class Repairs:
             f"{self.b.develop} has changes that are in no patch branch and not on {self.b.integration}: {some(strays)}. "
             "The next rebuild would lose them.",
             steps,
-            (f"By hand, as they build on other changes: {', '.join(by_hand)}. " if by_hand else "")
+            (f"By hand, as they build on other changes, or a patch has them already: {', '.join(by_hand)}. " if by_hand else "")
             + f"The two numbers after 'git diff' are {self.b.develop} without and with these changes. "
             "For a change that only this fork wants, see docs/fork/guide.md, 'Move work out of develop'.",
         )
@@ -2110,6 +2115,15 @@ class Repairs:
             if any(line.strip() for line in (new - old - theirs) & ours):
                 return True
         return False
+
+    def holders(self, before: str, after: str, path: str) -> set[str]:
+        """The patches that have every line which a change adds to a file. In the branch of another patch, the lines would come twice."""
+        def added(old: str, new: str) -> set[str]:
+            return {row for row in self.git.counted(old, new, path) if row[0] == "+" and len(row.strip()) > 4}
+
+        lines = added(before, after)
+        return {name for name, commit in self.patches.items()
+                if lines and lines <= added(self.git.out("merge-base", self.mirror or "", commit), commit)}
 
     def steps_for_strays(
         self, built: str, current: str, strays: Sequence[str], taken: dict[str, str]
@@ -2143,13 +2157,14 @@ class Repairs:
         if fresh:
             step(f"-c fix/<name> {b.mirror}", fresh, "  # one such branch for each change; do not cherry-pick it, develop has it")
         rest = [path for path in rest if path in held]
+        holders = {path: self.holders(start, change, path) for path in rest}
         for name, commit in taken.items():  # A change of lines that a patch brought belongs to that patch.
             touched = set(self.git.paths("diff", "--no-renames", "--name-only", "-z", f"{b.mirror}...{commit}")) & set(rest)
-            fitting = [path for path in rest if path in touched - misfits(commit)] if touched else []
+            fitting = [path for path in rest if path in touched - misfits(commit) and name in (holders[path] or {name})] if touched else []
             if fitting:
                 step(shlex.quote(name), fitting, "")
                 rest = [path for path in rest if path not in fitting]
-        fitting = [path for path in rest if path not in misfits(b.integration)] if rest else []
+        fitting = [path for path in rest if not holders[path] and path not in misfits(b.integration)] if rest else []
         if fitting:  # It builds on lines that only the fork has.
             step(b.integration, fitting, f" && git merge --no-edit {b.integration}")
         return steps, [path for path in rest if path not in fitting]
