@@ -1448,6 +1448,65 @@ class TwinTest(PatchCase):
         self.git("cherry-pick", "fix/second")
         self.assertNotIn("twice", self.ok("status"))
 
+    def rebase_a_patch_from_develop(self, *, undo: bool) -> None:
+        """Its branch then has the commits of develop, and among them fix/b twice."""
+        self.upstream({"x.c": self.source("new")})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.git("cherry-pick", "fix/b")
+        if undo:
+            self.git("revert", "--no-edit", "HEAD")
+        self.git("cherry-pick", "fix/b")
+        self.patch("fix/late", {"late.txt": "x\n"}, start="develop")
+        self.git("rebase", "-q", "upstream-mirror", "fix/late")
+        self.git("switch", "-q", "develop")
+        output = self.ok("status")
+        self.assertIn("fix/late contains commits of the fork", output)
+        for step in re.findall(r"^  \d+\. (.+)$", output.partition("To put it right:")[2], re.MULTILINE):
+            subprocess.run(["bash", "-ec", step], cwd=self.fork, env=self.env, check=True, capture_output=True)
+        self.assertEqual(self.show("fix/late:x.c").count("#elif B"), 1)
+        self.assertEqual(self.show("fix/late:late.txt"), "x")
+
+    def test_moving_a_patch_does_not_pick_a_commit_twice(self) -> None:
+        self.rebase_a_patch_from_develop(undo=False)
+
+    def test_moving_a_patch_keeps_a_change_that_was_undone_and_made_again(self) -> None:
+        self.rebase_a_patch_from_develop(undo=True)
+
+    def test_moving_a_patch_keeps_what_it_took_out_again(self) -> None:
+        """Upstream does not have the line either, but without the second commit the patch would get it back."""
+        self.git("switch", "-q", "-c", "fix/late", "develop")
+        self.commit({"late.txt": "debug\nx\n"}, "add")
+        self.commit({"late.txt": "x\n"}, "remove debug")
+        self.commit({"app.txt": "debug\n1\n"}, "add to a file of upstream")
+        self.commit({"app.txt": "1\n"}, "take it out again")
+        self.commit({"logo.bin": "\0one"}, "logo")
+        self.commit({"logo.bin": "\0two"}, "better logo")
+        self.git("switch", "-q", "develop")
+        for step in re.findall(r"^  \d+\. (.+)$", self.ok("status").partition("To put it right:")[2], re.MULTILINE):
+            subprocess.run(["bash", "-ec", step], cwd=self.fork, env=self.env, check=True, capture_output=True)
+        self.assertEqual([self.show(f"fix/late:{name}") for name in ("late.txt", "app.txt", "logo.bin")], ["x", "1", "\0two"])
+
+    def test_a_newer_version_that_came_in_without_its_code(self) -> None:
+        """develop had the code already, so the second pick only brought what was new. The code still counts as wanted."""
+        def code(first: str = "", second: str = "") -> str:
+            return f"int a(char *p)\n{{\n{first}\treturn 1;\n}}\n" + "int pad;\n" * 9 + f"int b(char *p)\n{{\n{second}\treturn 2;\n}}\n"
+        check = "\tif (!p)\n\t\treturn -EINVAL;\n"
+        self.upstream({"p.c": code()})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.patch("fix/first", {"p.c": code(first=check)})
+        self.patch("fix/second", {"p.c": code(second=check)})
+        self.git("cherry-pick", "fix/first")
+        self.git("switch", "-q", "fix/first")
+        (self.fork / "more.txt").write_text("x\n")
+        self.git("add", "more.txt")
+        self.git("commit", "-q", "--amend", "--no-edit")
+        self.git("switch", "-q", "develop")
+        self.git("cherry-pick", "fix/first")
+        self.git("cherry-pick", "fix/second")
+        self.assertNotIn("twice", self.ok("status"))
+
     def test_a_line_that_only_the_older_version_has(self) -> None:
         """It is in develop once, so it is not one of the two places to compare."""
         pad = "int pad;\n" * 9

@@ -1759,13 +1759,18 @@ class Repairs:
                 )
         return None
 
+    def again(self, old: str, sha: str) -> bool:
+        """Whether a commit only repeats an older one that was still there. After a revert it does not, and of a binary file nobody can tell."""
+        changes = [[(path, self.git.counted(f"{one}^", one, path)) for path in self.changes(one)] for one in (old, sha)]
+        return changes[0] == changes[1] and all(rows for _, rows in changes[0]) and self.git.holds(f"{old}^", old, f"{sha}^")
+
     def versions(self, *revisions: str) -> dict[str, str]:
         """Commits by what a rebase, a cherry-pick and an amendment keep: author, date and subject. The newest one wins."""
         found: dict[str, str] = {}
         for row in self.git.lines("log", "--no-merges", "--reverse", "--format=%H %at %ae %s", *revisions, "--not", self.mirror or "", self.upstream):
             sha, _, key = row.partition(" ")
             # But the same change once more, on top of itself, only shows how it was doubled.
-            if not ((old := found.get(key)) and self.rows(old) == self.rows(sha) and self.git.holds(f"{old}^", old, f"{sha}^")):
+            if not ((old := found.get(key)) and self.again(old, sha)):
                 found[key] = sha
         return found
 
@@ -1811,7 +1816,13 @@ class Repairs:
                 continue
             text = (f"{name} contains commits of the fork, so upstream cannot take it. Somebody started it from {self.b.integration} "
                     f"or {self.b.develop}, or merged or rebased it.")
-            picks = " ".join(self.git.short(sha) for sha in reversed(own) if not self.has(self.mirror or "", sha))
+            chosen: list[str] = []
+            state = self.mirror or ""  # As the picks build it up. A commit that takes something out again counts, though upstream never had it.
+            for sha in reversed(own):
+                if not self.has(state, sha) and not any(self.again(old, sha) for old in chosen):
+                    chosen.append(sha)
+                    state = self.git.commit_tree(self.git.carry(f"{sha}^", sha, state)[0], state)
+            picks = " ".join(self.git.short(sha) for sha in chosen)
             more = []
             for merge in self.git.lines("rev-list", "--first-parent", "--merges", "--reverse", commit, "--not", self.mirror or "", self.upstream):
                 parents = self.git.out("log", "-1", "--format=%P", merge).split()
@@ -1974,7 +1985,10 @@ class Repairs:
             """How often each line may be there: as in upstream, and once more for each different change that adds it."""
             found = collections.Counter(lines(start, path))
             for commits in seen.values():
-                found.update({row[1:]: many for row, many in self.git.counted(f"{commits[0]}^", commits[0], path).items() if row[0] == "+"})
+                most: collections.Counter[str] = collections.Counter()  # One version can have come in where the code was already.
+                for sha in commits:
+                    most |= self.git.counted(f"{sha}^", sha, path)
+                found.update({row[1:]: many for row, many in most.items() if row[0] == "+"})
             return found
 
         for sha in (commits[-1] for commits in seen.values() if len(commits) > 1):
