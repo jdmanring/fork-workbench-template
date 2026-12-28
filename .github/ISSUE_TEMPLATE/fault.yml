@@ -1,11 +1,11 @@
-name: Report a fault
+name: Report a bug
 description: A command failed, gave wrong advice, or did something you did not expect
 body:
   - type: markdown
     attributes:
       value: |
-        Found a security fault? [Report it in private](https://github.com/jdmanring/fork-workbench/security/advisories/new) instead. Everybody can read this form.
-        Take out names, addresses and keys that are not for everybody.
+        Found a vulnerability? [Report it in private](https://github.com/jdmanring/fork-workbench/security/advisories/new) instead. Everybody can read this form.
+        Remove names, addresses and keys that should stay private.
   - type: textarea
     id: steps
     attributes:

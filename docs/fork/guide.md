@@ -8,6 +8,7 @@ Every task in a fork that uses the workbench, and every setting. New here? Do th
 | Change something | [Make a patch](#make-a-patch), [Do fork-only work](#do-fork-only-work) |
 | Repair a commit made on the wrong branch | [Move work out of develop](#move-work-out-of-develop), [Take a patch out of integration](#take-a-patch-out-of-integration) |
 | Make a change that needs one of my other changes | [A patch that builds on another](#a-patch-that-builds-on-another) |
+| Have fewer conflicts | [Write patches that seldom conflict](#write-patches-that-seldom-conflict) |
 | Bring in changes from before the workbench | [Bring in changes you already have](#bring-in-changes-you-already-have) |
 | Get what is new upstream | [Take new upstream commits](#take-new-upstream-commits), [Undo a sync](#undo-a-sync) |
 | Keep my patches working | [Keep patches applicable](#keep-patches-applicable), [Rebuild from the patches](#rebuild-from-the-patches) |
@@ -15,7 +16,9 @@ Every task in a fork that uses the workbench, and every setting. New here? Do th
 | Give the users of a release a fix, now | [Hotfix](#hotfix) |
 | Publish | [Release](#release), [Give the fork its own identity](#give-the-fork-its-own-identity) |
 | Have it run by itself | [Scheduled sync on GitHub](#scheduled-sync-on-github) |
+| See where the fork stands | [Look at the state of the fork](#look-at-the-state-of-the-fork) |
 | Look up a setting | [Settings](#settings), [Write good gates](#write-good-gates) |
+| Install or update the workbench | [Adopt the workbench](#adopt-the-workbench-in-a-fork-that-has-these-branches), [Update the workbench](#update-the-workbench) |
 | Understand an error message | [Runbook](runbook.md) |
 
 Commands in a block are complete and are run from the top of the clone. In a sentence, `sync` is short for `python3 tooling/workbench.py sync`.
@@ -44,6 +47,32 @@ Every change is one of two kinds. Ask: could upstream want it?
 | Goes to | `develop`, and to upstream | `integration`, and from there to `develop` |
 
 The script and its settings are on `integration`, `develop` and, after the first release, `main`. They are not on a patch branch, which holds nothing of the fork. Run `git switch develop` before you use them.
+
+## Look at the state of the fork
+
+```bash
+python3 tooling/workbench.py status
+```
+
+It moves no branch and runs no gate. The lines mean:
+
+| Line | Meaning |
+|---|---|
+| `upstream/main -> integration: 3 commits waiting` | Upstream has three commits that the fork does not have. The number is from the last fetch; `sync` takes them in |
+| `integration -> develop: 2 commits waiting` | Run `git merge --no-edit integration` on `develop` |
+| `develop -> main: 5 commits waiting` | Work that is not released yet |
+| `newest LKG: LKG-20260803-203600` | The last state of `integration` that passed every gate |
+| `gates: build, test` | The gates in `workbench.toml` |
+| `a sync is waiting in ...` | A sync has stopped. Finish it with `sync --continue`, or drop it with `sync --abort`. The same goes for `build` and `release` |
+| `warning: ...` | Something is on the wrong branch. Do the numbered steps, and run `status` again |
+
+To run the gates without moving a branch, name what to test. Without a name, it is the commit you are on. Uncommitted changes are not tested:
+
+```bash
+python3 tooling/workbench.py gates develop
+```
+
+`gates --skip NAME` leaves one out.
 
 ## Make a patch
 
@@ -103,6 +132,34 @@ git rebase --update-refs upstream-mirror fix/second
 git switch develop
 ```
 
+### Two patches that fail only together
+
+Each one passes alone, and `build` fails with both. Base the later one on the other, and put the repair there:
+
+```bash
+git rebase fix/first fix/second
+# edit, 'git add' new files, then
+git commit -am "Describe the repair"
+git switch develop
+git cherry-pick fix/second
+```
+
+From then on, `fix/second` is [a patch that builds on another](#a-patch-that-builds-on-another).
+
+### Write patches that seldom conflict
+
+A conflict needs two changes to the same lines, or to lines next to each other. So keep the part of a patch that lies in upstream's lines small:
+
+- Put new code into a file of its own, and call it from upstream's file in one line.
+- Insert lines instead of rewriting the ones that are there.
+- Stay away from the places that everybody edits: the end of a list, the import block, the changelog. The middle of a list is safer.
+- Do not reformat, rename or move anything that the change does not need.
+- Fix one thing per patch. If upstream solves one of two problems, a patch that holds both has to be taken apart.
+
+`git diff --stat upstream-mirror...fix/thing` shows how much of upstream a patch touches. To see how often upstream changes a file: `git log --oneline --since="1 year ago" upstream-mirror -- <file>`.
+
+None of this is a reason to write worse code for upstream. If a patch is meant to be accepted there, the change belongs where upstream would have made it.
+
 ## Do fork-only work
 
 Start the branch from `integration`, NEVER from `develop`. A sync keeps the version of protected files that is on `integration`, and a commit made on `develop` alone is lost in the next rebuild:
@@ -159,7 +216,7 @@ git switch develop
 git cherry-pick upstream-mirror..fix/thing
 ```
 
-**A branch that builds on another branch of yours:** the list also has the commits of the other one. Bring in the other one first, as above. Then take only the rest, or the first change comes into `develop` twice:
+**A branch that builds on another branch of yours:** the list also shows the commits of the other one. Bring that one in first, as above. Then take only the rest, or the first change comes into `develop` twice:
 
 ```bash
 git branch --no-track fix/second origin/<second branch>
@@ -193,7 +250,7 @@ git merge --no-edit integration
 python3 tooling/workbench.py check
 ```
 
-This publishes nothing. If the result is to be published, use `sync --push` in place of `sync`, and `git push origin develop` at the end.
+This publishes nothing. To publish the result, use `sync --push` instead of `sync`, and finish with `git push origin develop`.
 
 NEVER use `git merge upstream/main` (or `upstream/master`) or `git pull upstream` instead. That skips the gates and the protection of the fork's own files, and `release` refuses the result.
 
@@ -205,6 +262,8 @@ If it stops at a conflict or a failed gate, the output has the steps: repair and
 python3 tooling/workbench.py sync --continue    # runs the gates and moves integration
 python3 tooling/workbench.py sync --abort       # or drops the attempt
 ```
+
+To see which commits caused a conflict, run `git log --merge --oneline --left-right` in the folder with the conflict. Those marked `>` are upstream's; `git show <commit>` has the reason for each.
 
 If `git merge --no-edit integration` stops with `CONFLICT`, upstream changed the same lines as one of your patches. [Resolve it](runbook.md#git-refused), and then bring the patch branch up to date too, see [Keep patches applicable](#keep-patches-applicable).
 
@@ -219,7 +278,7 @@ If `git merge --no-edit integration` stops with `CONFLICT`, upstream changed the
 
 ## Undo a sync
 
-Find the merge of the update in the list, and revert it. This works also when `develop` has it, or when it is published:
+Find the merge of the update in the list, and revert it. This also works once `develop` has it, or after it was published:
 
 ```bash
 git log --oneline --first-parent --merges --grep="^Merge upstream" integration
@@ -249,6 +308,8 @@ python3 tooling/workbench.py rollback --list
 python3 tooling/workbench.py rollback --tag LKG-20260803-203600
 ```
 
+It asks before it removes anything. Where nobody can answer, such as in a script, read what it would remove and repeat it with `--yes`.
+
 `integration` returns to the nearest LKG tag from before that sync. Your own commits since then are removed too, and the output has the command that brings them back. The next sync merges the same upstream commits again. Add a gate that catches the problem before that, or use `--to`.
 
 ## Keep patches applicable
@@ -273,7 +334,7 @@ After rebasing a patch, `develop` still has the old version of it. `build` shows
 
 ### Take a patch out of integration
 
-Find its commits in `integration`, revert them there, and renew the patch. Without the renewal, Git takes the patch for merged and never adds it again:
+Find its commits in `integration`, revert them there, and renew the patch. Without the renewal, Git considers the patch merged and never adds it again:
 
 ```bash
 git log --oneline --no-merges upstream-mirror..integration
@@ -293,7 +354,7 @@ git cherry-pick upstream-mirror..fix/thing
 
 ## Remove a patch from the fork
 
-A change that you no longer want, or that upstream has solved in another way. Undo it in `develop`, and give its branch a name that `build` and `check` do not look at, so that you still have it:
+For a change that you no longer want, or that upstream has solved another way. Undo it in `develop`, and rename its branch so that `build` and `check` skip it but you still have it:
 
 ```bash
 git switch develop
@@ -303,7 +364,7 @@ git branch -m fix/thing dropped/fix/thing
 python3 tooling/workbench.py build
 ```
 
-`build` should say that `develop` has the same content. The next release is without the patch. If the branch is on GitHub too, delete it there, or `build` finds it again: `git push origin --delete fix/thing`.
+`build` should say that `develop` has the same content. The next release will not have the patch. If the branch is on GitHub too, delete it there, or `build` finds it again: `git push origin --delete fix/thing`.
 
 If the change is not a patch but was made on `integration`, revert it there, and merge `integration` into `develop`.
 
@@ -321,7 +382,7 @@ A patch that conflicts is left out, and the output names the patches it conflict
 - Base one patch on the other, if it needs it anyway.
 - Resolve the conflict once. This is the way if the patch conflicts with `integration`: the patch stays as upstream needs it. `build --resolve` stops at the first conflict. Commit the resolution in the folder it names, and run `build` again. Only the conflict resolution is taken over; any other change belongs in a patch branch. Git records resolutions and reuses them (`git help rerere`), in this clone only. Recording stays switched on for the whole clone after the first use.
 
-When the build is complete, `develop` can be replaced by it. This drops everything that only `develop` has. So first look at each file in `git diff candidate develop`, and move what you need to a patch branch or to `integration`. Then replace the content of `develop` by that of `candidate`, with the first line as the way back:
+When the build is complete, you can replace `develop` with it. This drops everything that only `develop` has. So first look at each file in `git diff candidate develop`, and move what you need to a patch branch or to `integration`. Then replace the content of `develop` with that of `candidate`. The first line keeps a way back:
 
 ```bash
 git branch develop-before-rebuild develop
@@ -340,7 +401,7 @@ python3 tooling/workbench.py build
 python3 tooling/workbench.py release --tag v1.4
 ```
 
-This publishes nothing. If the release is to be published, add `--push`.
+This publishes nothing. To publish the release, add `--push`.
 
 `build` should say that `develop` has the same content. `release` merges `develop` into `main`, runs the gates on the result, and tags it. Without `--tag`, the tag is today's date in UTC, such as `v2026.08.03`. No gate can be skipped. A conflict or a failed gate is repaired as in a sync, with `release --continue` or `release --abort`.
 
@@ -352,7 +413,7 @@ git branch main upstream-mirror
 
 ### Hotfix
 
-A fix for the users of a release goes to `main`, without what else is waiting in `develop`:
+A fix that the users of a release need now goes straight to `main`, without the other work waiting in `develop`:
 
 ```bash
 git switch -c hotfix/thing main
@@ -405,7 +466,7 @@ All of this is fork-only work on `integration`. Record it in [changes-from-upstr
   fork_only = true
   ```
 
-  Put upstream's repository and domains there. Name only the pages that you replace: in Go, for example, the address of the repository alone is also the import path. Exclude files where the address is right, such as credits.
+  Put upstream's repository and domains there. Name only the pages that you replace: in Go, for example, the address of the repository alone is also the import path. Exclude files where the address belongs, such as credits.
 
 Before you send a report on to upstream, reproduce it on `upstream-mirror`.
 
@@ -522,13 +583,13 @@ fork_only = true
 - Verify the lockfile first, with a command that cannot change it: `npm ci`, `pnpm install --frozen-lockfile`, `uv lock --check`, `cargo check --locked`.
 - Use the linter and the test runner upstream uses. If upstream does not pass its own linter, set `blocking = false` rather than removing the gate.
 - The checkout is new each time, so a gate has to install what it needs. The package managers' own caches keep this fast. `$WORKBENCH_ROOT` is the checkout the command was started from, for example for a virtual environment: `"$WORKBENCH_ROOT/.venv/bin/python" -P -m pytest`. The `-P` keeps Python from importing a file that upstream put in the checkout (or one that the gate wrote there), under a name of a module that the command imports. A gate that upstream can add files to MUST write it in every Python command.
-- See a new gate fail once. Break what it checks, commit, run `gates`, and take the commit back with `git reset --hard HEAD~1`. A test command can pass without testing anything: `make check` does in a folder that has no tests. A gate that passes in 0.0 seconds is suspect.
+- See a new gate fail once. Break what it checks, commit, run `gates`, and take the commit back with `git reset --keep HEAD~1`. A test command can pass without testing anything: `make check` does in a folder that has no tests. A gate that passes in 0.0 seconds is suspect.
 - In `a | b` the shell reports only the result of `b`. Do not pipe a test run into another command.
 - `CI=true` is set unless the environment already has a value.
 
 ## Adopt the workbench in a fork that has these branches
 
-- [ ] Run `init` in a clone, as the README of Fork Workbench shows. It finds `upstream-mirror` and `integration`, and puts its files on the new branch `fork/workbench`. It replaces an older `sync-upstream.yml` there, brings along your files in `docs/fork/`, also if only `develop` had them, and changes no other branch.
+- [ ] Run `init` in a clone, as the README of Fork Workbench shows. It finds `upstream-mirror` and `integration`, and puts its files on the new branch `fork/workbench`. It replaces an older `sync-upstream.yml` there, brings along your files in `docs/fork/`, even those that only `develop` had, and changes no other branch. If your remote for upstream has another name, add `--remote NAME`. To follow a branch other than upstream's default, add `--branch NAME`.
 - [ ] On `fork/workbench`, remove the scripts that this replaces, for example `git rm -r tooling/sync-upstreams`.
 - [ ] Copy the old list of protected files and the old gates to `workbench.toml`.
 - [ ] Run `python3 tooling/workbench.py gates`. It MUST pass.
@@ -537,12 +598,28 @@ fork_only = true
 
 ## Update the workbench
 
-`python3 tooling/workbench.py --version` names the version in the fork. Read the release notes of Fork Workbench from there to the new version: they say what breaks and what to change.
+`python3 tooling/workbench.py --version` names the version in the fork. Get the new one, and read what has changed. A release says in its notes what breaks:
+
+```bash
+git -C ../fork-workbench pull --ff-only
+git -C ../fork-workbench log --oneline -20
+```
+
+Then copy the script and its pages. Your drafts, `pr-status.md` and `changes-from-upstream.md` stay as they are:
 
 ```bash
 git switch integration
-cp ../fork-workbench/tooling/workbench.py tooling/workbench.py
-git commit -am "Update the workbench"
+cp ../fork-workbench/tooling/workbench.py tooling/
+cp ../fork-workbench/docs/fork/{README,guide,runbook,walkthrough,filing-guide}.md docs/fork/
+git add tooling/workbench.py docs/fork
+git commit -m "Update the workbench"
+python3 tooling/workbench.py gates
 git switch develop
 git merge --no-edit integration
+```
+
+You have probably edited the scheduled workflow, so compare it, and carry over by hand what is new:
+
+```bash
+git diff --no-index .github/workflows/sync-upstream.yml ../fork-workbench/.github/workflows/sync-upstream.yml
 ```

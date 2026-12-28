@@ -6,7 +6,7 @@ Fork Workbench helps a person maintain a **fork**: their own version of somebody
 
 | The person wants | Do this |
 |---|---|
-| To set up a fork | Do the steps 1 to 6 below, in this order, and leave none out |
+| To set up a fork | Do steps 1 to 6 below, in this order, and skip none |
 | To work in a fork that is set up: change, update, release | Run `cd /path/to/fork && git show develop:docs/fork/README.md`, and follow that page instead of this one |
 | A copy that stays identical to upstream | They do not need this. The "Sync fork" button on GitHub does it |
 | To change Fork Workbench itself | Read [CONTRIBUTING.md](CONTRIBUTING.md) |
@@ -77,7 +77,7 @@ The last line MUST start with `passed:`. If a gate fails, correct its command, o
 
 ### 4. Save this state
 
-Do this **before step 5**. Settings that are not committed go along to the next branch, and `status` then warns.
+Do this **before step 5**. Settings that are not committed follow you to the next branch, and `status` then warns.
 
 The first command leaves a note for the next agent, in the `AGENTS.md` of the fork. Copy it as it is:
 
@@ -90,7 +90,7 @@ cd /path/to/fork && git switch develop && git merge --no-edit integration
 
 ### 5. Bring in the changes that the fork already has
 
-Until now, `develop` has none of the person's changes. Do this step **once for each branch on your list**. Look at the branch first:
+So far, `develop` has none of the person's changes. Do this step **once for each branch on your list**. Look at the branch first:
 
 ```bash
 cd /path/to/fork && git log --oneline upstream-mirror..origin/<branch>

@@ -2797,6 +2797,18 @@ class StackTest(PatchCase):
         self.assertEqual(self.git("log", "--format=%s", "upstream/main..fix/first"), "patch fix/first")
         self.assertIn("develop has the same content", self.ok("build"))
 
+    def test_two_patches_that_fail_only_together_as_the_guide_says(self) -> None:
+        for name in ("fix/first", "fix/second"):
+            self.patch(name, {f"{name[4:]}.txt": "x\n"})
+            self.git("switch", "-q", "develop")
+            self.git("cherry-pick", name)
+        recipe = self.recipe("### Two patches that fail only together")
+        self.shell(recipe.replace("# edit, 'git add' new files, then", "echo together > second.txt"))
+        self.assertTrue(self.git("merge-base", "--is-ancestor", "fix/first", "fix/second") == "")
+        self.assertIn("develop has the same content", self.ok("build"))
+        self.assertEqual(self.git("show", "candidate:second.txt"), "together")
+        self.assertNotIn("warning:", self.ok("status"))
+
     def test_a_change_that_has_a_branch_already_as_the_guide_says(self) -> None:
         self.patch("old-name", {"old.txt": "x\n"}, commits=2)
         self.git("push", "-q", "origin", "old-name")
@@ -2805,6 +2817,30 @@ class StackTest(PatchCase):
         self.shell(self.recipe("**On a branch of its own").replace("<branch>", "old-name"))
         self.assertIn("develop has the same content", self.ok("build"))
         self.assertEqual(self.checked()["fix/thing"]["in_develop"], "yes")
+
+
+class UpdateTest(PatchCase):
+    def test_the_workbench_is_updated_as_the_guide_says(self) -> None:
+        origin, copy = self.tmp / "new-workbench", self.fork.parent / "fork-workbench"
+        self.git("init", "-q", str(origin), cwd=self.tmp)
+        for name in ("tooling", "docs", ".github"):
+            shutil.copytree(TOOL.parents[1] / name, origin / name, ignore=shutil.ignore_patterns("__pycache__"))
+        self.commit({}, "old", origin)
+        self.git("clone", "-q", str(origin), str(copy), cwd=self.tmp)
+        self.git("switch", "-q", "integration")
+        shutil.copytree(origin, self.fork, ignore=shutil.ignore_patterns(".git"), dirs_exist_ok=True)
+        self.commit({"docs/fork/upstream/pr-status.md": "ours\n"}, "Add the workbench")
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--no-edit", "integration")
+        script = (origin / "tooling/workbench.py").read_text(encoding="utf-8").replace('VERSION = "', 'VERSION = "9.')
+        self.commit({"tooling/workbench.py": script, "docs/fork/guide.md": "new guide\n", "docs/fork/upstream/pr-status.md": "theirs\n"}, "new", origin)
+        guide = (TOOL.parents[1] / "docs/fork/guide.md").read_text(encoding="utf-8")
+        blocks = [part.split("```")[0] for part in guide[guide.index("## Update the workbench"):].split("```bash\n")[1:3]]
+        # As it is written, with the script that the fork has.
+        self.shell("".join(blocks).replace("python3 ", f"'{sys.executable}' "))
+        self.assertIn('VERSION = "9.', self.git("show", "develop:tooling/workbench.py"))
+        self.assertEqual(self.git("show", "develop:docs/fork/guide.md"), "new guide")
+        self.assertEqual(self.git("show", "develop:docs/fork/upstream/pr-status.md"), "ours")
 
 
 class HotfixTest(PatchCase):
@@ -3359,8 +3395,7 @@ class DocsTest(unittest.TestCase):
         for name, command in commands.items():
             self.assertRegex(documented, rf"`(workbench )?{name}\b")
             for option in command._option_string_actions:
-                # The rest explain themselves in --help.
-                if option not in ("-h", "--help", "--yes", "--remote", "--branch", "--json"):
+                if option not in ("-h", "--help"):
                     self.assertTrue(option in documented, f"{name} {option}")
 
     def test_the_runbook_has_every_message(self) -> None:

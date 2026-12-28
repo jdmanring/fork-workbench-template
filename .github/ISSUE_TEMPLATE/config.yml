@@ -1,4 +1,4 @@
 contact_links:
-  - name: Report a security fault in private
+  - name: Report a vulnerability in private
     url: https://github.com/jdmanring/fork-workbench/security/advisories/new
     about: Only the maintainer can read it.

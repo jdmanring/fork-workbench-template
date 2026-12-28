@@ -2,7 +2,7 @@
 
 Do these steps once, in order. At the end you have a fork with your own changes, a name of its own, and a release, and you have brought it up to date with upstream.
 
-The example forks a small Python program, `example/widget`, into `you/widget`. Every command is complete and is run from the top of your clone, unless a step says otherwise. Put in your own values:
+The example forks a small Python program, `example/widget`, into `you/widget`. Every command is complete and is run from the top of your clone, unless a step says otherwise. Substitute your own values:
 
 | In the example | Your value |
 |---|---|
@@ -274,7 +274,7 @@ A failed gate is repaired in the same way. To drop the update instead, run `pyth
 
 **`git merge --no-edit integration` stops in `develop`.** It is the same patch, meeting the same change. The runbook has the commands, under [Git refused](runbook.md#git-refused).
 
-**The update turns out to be bad later.** The guide says how to [undo it](guide.md#undo-a-sync), also after a release.
+**The update turns out to be bad later.** The guide says how to [undo it](guide.md#undo-a-sync), even after a release.
 
 The [runbook](runbook.md) has an entry for each message.
 

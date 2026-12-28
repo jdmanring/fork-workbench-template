@@ -32,7 +32,8 @@ It is a method, written down step by step, and one Python script that does the e
 Use Fork Workbench if you change a project and want to follow its updates for a long time. Otherwise:
 
 - To keep a fork identical to upstream, use the "Sync fork" button on GitHub or [wei/pull](https://github.com/wei/pull). Both need less setup.
-- To carry patches as files rather than branches, use [quilt](https://savannah.nongnu.org/projects/quilt), [StGit](https://github.com/stacked-git/stgit) or `gbp pq`.
+- To keep all your changes in one stack of commits and rebase it on each update, use [StGit](https://github.com/stacked-git/stgit). It has less to set up, but it rewrites the history of the branch each time.
+- To carry patches as files rather than branches, use [quilt](https://savannah.nongnu.org/projects/quilt) or `gbp pq`.
 - To move code between repositories with different layouts, use [Copybara](https://github.com/google/copybara) or [Josh](https://github.com/josh-project/josh).
 
 ## Requirements
@@ -51,7 +52,7 @@ git clone https://github.com/jdmanring/fork-workbench
 
 You now have the folder `fork-workbench`.
 
-**2. Install it into your fork.** Put in your folder and the address of the original project:
+**2. Install it into your fork.** Fill in your folder and the address of the original project:
 
 ```bash
 cd <your clone of your fork>
@@ -60,7 +61,7 @@ python3 ../fork-workbench/tooling/workbench.py init --upstream <address of the o
 
 You see `Created upstream-mirror` and `Created develop.` Your existing branches stay as they are.
 
-**3. Choose your gates.** A **gate** is a command that must succeed before code goes on, such as a build or a test. Run `git switch integration`, write the gates into `workbench.toml`, and try them:
+**3. Choose your gates.** A **gate** is a command that must succeed before a branch moves, such as a build or a test. Run `git switch integration`, write the gates into `workbench.toml`, and try them:
 
 ```bash
 python3 tooling/workbench.py gates
@@ -94,7 +95,7 @@ Does your fork have changes already? [Bring them in](docs/fork/guide.md#bring-in
 | `run this inside a clone of your fork` | You are in another folder | `cd` into the clone of your fork |
 | `this clone is shallow` | It was made with `--depth` | `git fetch --unshallow` |
 | `upstream already has ... which this would overwrite` | Upstream has files with the same names | Fork Workbench does not fit this project as it is. [Tell us](https://github.com/jdmanring/fork-workbench/issues) |
-| `already set up` | `init` ran before | Go on with step 3 |
+| `already set up` | `init` ran before | Continue with step 3 |
 | `no gates are configured` | `workbench.toml` has no gate | Do step 3 |
 | `can't open file ... tooling/workbench.py` | You are on a branch without the script | `git switch develop` |
 | `gate ... failed` | Your build or test did not succeed | Read the lines above the message, and repair the cause |
@@ -103,7 +104,7 @@ Every other message is in the [runbook](docs/fork/runbook.md).
 
 ## How it works
 
-Read this diagram from left to right: new code of upstream enters on the left, and your release comes out on the right. Your own changes join from below. Each name is a branch, and each arrow copies commits to the next one. At a box in brackets, `[ merge + gates ]`, the script puts both sides together and runs your tests. Only if they pass does the code go on.
+Read this diagram from left to right: upstream's new code enters on the left, and your release comes out on the right. Your own changes join from below. Each name is a branch, and each arrow copies commits to the next one. At a box in brackets, `[ merge + gates ]`, the script puts both sides together and runs your tests. The code moves on only if they pass.
 
 ```
 upstream/main ──> upstream-mirror ──> [ merge + gates ] ──> integration ──> develop ──> [ merge + gates ] ──> main
@@ -129,7 +130,7 @@ A **gate** is a shell command from `workbench.toml`, such as a build or a test r
 
 ## What it guards against
 
-Find the left column in your own experience: these are the usual ways to lose work or to release something broken. The right column says what the script does then. You do not need to know this table to start.
+These are the usual ways to lose work or to release something broken, and what the script does about each. You do not need to know this table to start.
 
 | Situation | What happens |
 |---|---|
@@ -142,8 +143,8 @@ Find the left column in your own experience: these are the usual ways to lose wo
 | A gate is skipped | No last-known-good tag is made. |
 | Two patches break a gate only in combination | `build` bisects to the patch that introduced the failure. |
 | Upstream merged a patch as a squash or a rebase | `check` recognizes it by content and says that the branch can go. |
-| Someone merges upstream by hand | On `develop`, `release` refuses. On `integration`, `status` and others warn. Both print the commands that put it right. |
-| Someone works on `develop` instead of on a branch, or merges `develop` into `integration` | `status`, `sync`, `build` and `release` name the files or the patch, and the guide has the way back. |
+| Someone merges upstream by hand | On `develop`, `release` refuses. On `integration`, `status`, `sync`, `build` and `release` warn. Both print the commands that put it right. |
+| Someone works on `develop` itself instead of a branch, or merges `develop` into `integration` | `status`, `sync`, `build` and `release` name the files or the patch, and the guide has the way back. |
 | Upstream's test suite is hostile | In the scheduled workflow, the job that runs it has no token that can write. |
 
 ## Why each change has its own branch
@@ -173,8 +174,8 @@ Everything in `docs/fork/` is copied into your fork.
 
 ## Help, security, contributing, license
 
-- **Report a fault:** [open an issue](https://github.com/jdmanring/fork-workbench/issues). Say what you ran, what it printed, and your system.
-- **Report a security fault:** in private, as [SECURITY.md](SECURITY.md) says.
+- **Report a bug:** [open an issue](https://github.com/jdmanring/fork-workbench/issues). Say what you ran, what it printed, and your system.
+- **Report a vulnerability:** in private, as [SECURITY.md](SECURITY.md) says.
 - **Change the workbench itself:** see [CONTRIBUTING.md](CONTRIBUTING.md).
 - **License:** [MIT](LICENSE). You may use, change and sell it, if the license text stays with it. `init` copies that text into your fork. It covers the workbench only, not the project that it manages.
 

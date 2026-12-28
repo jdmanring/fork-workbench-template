@@ -10,7 +10,7 @@ The [code of conduct](CODE_OF_CONDUCT.md) applies to every contribution and disc
 - A target branch MUST move only after every blocking gate passed on exactly the commit it moves to.
 - A command MUST NOT change the user's checkout, except to move a branch that is checked out and has no conflicting changes. It NEVER overwrites uncommitted work, and uses `--hard` only in worktrees of its own.
 - An operation that could not find something out MUST fail. It NEVER reports that there is nothing to do.
-- In `sync-upstream.yml`, the job that runs gates MUST NOT have a write token, and the job with the token MUST NOT run code of upstream.
+- In `sync-upstream.yml`, the job that runs gates MUST NOT have a write token, and the job with the token MUST NOT run upstream's code.
 - A failure MUST end in a non-zero exit status and a message that names the next step.
 - Every change in behavior MUST come with a test that fails without it.
 - The commands and the output in `docs/fork/walkthrough.md` are run by `WalkthroughTest`. A comment in a block, such as `# edit widget.py`, stands for what the reader does, and the test has to know it.
@@ -22,7 +22,7 @@ The [code of conduct](CODE_OF_CONDUCT.md) applies to every contribution and disc
 |---|---|
 | `parse_config` | Reads `workbench.toml` into dataclasses, which hold the defaults. An unknown key is an error |
 | `Git` | Runs Git in one directory. Paths are literal, not patterns |
-| `Workbench` | Has one method for each command. Only `run_gates` runs gates |
+| `Workbench` | Has one method for each command. Every gate runs through `run_gates_in`, which also checks that the gate changed no tracked file and made no commit |
 | `Staged` | Prepares a merge for `sync`, `build` and `release` on a branch `workbench/<operation>`, in a worktree under the cache directory of the user. `move_branch` moves the target after the gates. There is no state file: if the branch exists, the operation is in progress |
 | `merge_commit` | Puts protected files back before it counts conflicts, so the user is never asked about them |
 | `Repairs` | Finds what careless work left behind, and prints the commands that put it right. It shows one repair at a time, because each changes what the next check sees. It compares content in memory, and writes no branch except a local copy of one that only origin has |
@@ -39,6 +39,7 @@ The [code of conduct](CODE_OF_CONDUCT.md) applies to every contribution and disc
 python3 tooling/test_workbench.py                      # all tests, one to two minutes
 python3 tooling/test_workbench.py SyncTest             # one class
 python3 tooling/test_workbench.py SyncTest.test_abort  # one test
+uv run --no-project --python 3.11 python tooling/test_workbench.py   # the oldest supported Python
 uvx --from actionlint-py actionlint                    # after a change to a workflow
 ```
 
@@ -46,7 +47,7 @@ The tests create real repositories in the temporary directory and run the script
 
 | Test | Fails when |
 |---|---|
-| `DocsTest` | A setting, command or message is missing from the documentation, a command would open an editor, or a link leads nowhere |
+| `DocsTest` | A setting, command, option or message is missing from the documentation, a command would open an editor, or a link leads nowhere |
 | `WalkthroughTest` | A command of the walkthrough or of `AGENTS.md` fails, or prints something other than the page shows |
 | `WorkflowTest` | A shell step of `sync-upstream.yml` does not work. It does not cover conditions, permissions, environments or the actions used |
 

@@ -29,7 +29,7 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 
 | Message | Do this |
 |---|---|
-| `N files in conflict` | Do the numbered steps. In a sync, the text between `<<<<<<<` and `=======` is the fork's, and the text between `=======` and `>>>>>>>` is upstream's. Keep what the fork changed on purpose, such as its name, and take in what is new upstream. The patches are not in this merge, and do not belong in it: they are in `develop`. Delete the three marker lines |
+| `N files in conflict` | Do the numbered steps. In a sync, the text between `<<<<<<<` and `=======` is the fork's, and the text between `=======` and `>>>>>>>` is upstream's. Keep what the fork changed on purpose, such as its name, and take in what is new upstream. The patches are not in this merge, and do not belong in it: they are in `develop`. Delete the three marker lines. `git log --merge --oneline --left-right` in that folder shows the commits behind the conflict; those marked `>` are upstream's |
 | `gate ... failed` | Do the numbered steps. The `RESULT` line above them says whose failure it is, see the next four rows |
 | `RESULT: ... also fails on unmodified upstream` | First rule out this machine: a missing package or tool fails on both sides too. Compare the two outputs, as a failure of the fork can hide among the others. If upstream is the cause, report it there. To go on meanwhile, commit a small fix in the waiting folder and use `--continue`, or `--abort` and use `sync --to <last good commit>`. |
 | `RESULT: ... in the fork's own changes` | An upstream change broke the fork's code. Fix it in the waiting folder and use `--continue`. |
@@ -62,11 +62,11 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 
 ## A warning after a command that succeeded
 
-Do the numbered steps as they are, one after the other. Put a name for `<name>`, and a commit message for `<what it does>`. Then run `python3 tooling/workbench.py status` again, until it prints no `warning:`. It shows one repair at a time, because each one changes the next.
+Do the numbered steps as they are, one after the other. Replace `<name>` with a name, and `<what it does>` with a commit message. Then run `python3 tooling/workbench.py status` again, until it prints no `warning:`. It shows one repair at a time, because each one changes the next.
 
 | Message | Do this |
 |---|---|
-| `changed on develop, and not committed` | Files were edited on a branch that is no place for it. The steps take the edits to a new branch and commit them there. If the message says `do not fit on`, they build on what only `develop` has: commit them, and `status` then says where they belong |
+| `changed on develop, and not committed` | Files were edited on a branch where nobody should edit. The steps take the edits to a new branch and commit them there. If the message says `do not fit on`, they build on what only `develop` has: commit them, and `status` then says where they belong |
 | `on upstream-mirror is not of upstream` | Somebody committed to `upstream-mirror`, which has to be exactly what upstream has. The step gives the commits a patch branch and puts the mirror back |
 | `cannot tell whether careless work was left behind` | The command itself has done its work. The rest of the message says what Git could not read, such as a branch without a common history with upstream |
 | `is behind origin/integration` | Somebody has published newer work. The step takes it over. Without it, their work would look like changes that belong nowhere |
@@ -78,7 +78,7 @@ Do the numbered steps as they are, one after the other. Put a name for `<name>`,
 | `reverted a merge of develop or of a patch` | Somebody merged the wrong branch into `integration` and undid that with `git revert`. The next merge of `integration` would undo the same work in `develop`. The steps let `develop` keep it |
 | `has work that develop does not have` | A [hotfix](guide.md#hotfix) is on `main` alone, so the bug is still in `develop`. The steps make it a patch and give it to `develop` |
 | `is in integration too` | Somebody merged `develop` or a patch into `integration`. Do the numbered steps. `develop` keeps the patch. For more: [Take a patch out of integration](guide.md#take-a-patch-out-of-integration) |
-| `merged ... and took it out again` | Git takes this patch for merged, so no build adds it. Do the numbered step, which renews its commits. If the branch is on GitHub: `git push --force-with-lease origin fix/thing` |
+| `merged ... and took it out again` | Git considers this patch merged, so no build adds it. Do the numbered step, which renews its commits. If the branch is on GitHub: `git push --force-with-lease origin fix/thing` |
 | `the fork lost its own text in` | A conflict was settled with upstream's text alone. The message shows the lines that the fork had there. Put back what is still wanted, as [fork-only work](guide.md#do-fork-only-work), before you release |
 | `in no patch branch and not on integration` | Somebody made a change on `develop` itself. Nothing is lost yet. Do the numbered steps. If a file holds more than one change, or the message says `By hand`, see [Move work out of develop](guide.md#move-work-out-of-develop) |
 | `integration has taken commits of upstream without sync` | Somebody ran `git merge` or `git pull` with an upstream branch on `integration`. Do the numbered steps, `git tag` only if the gates pass. If the merge had changed files of the fork, the first step puts them back |
@@ -157,7 +157,7 @@ git push --force-with-lease origin upstream-mirror
 ## The scheduled sync is failing
 
 - [ ] Open the run linked from the issue and find the job that failed.
-- [ ] `gates`: run `python3 tooling/workbench.py sync` in a clone, and go on with the first table. Publish with `sync --continue --push`.
+- [ ] `gates`: run `python3 tooling/workbench.py sync` in a clone, and go on with [A sync, build or release stopped](#a-sync-build-or-release-stopped). Publish with `sync --continue --push`.
 - [ ] `publish`: the token has expired or lacks a permission, or `integration` moved during the run. In the last case the next run succeeds. If it says `this merge gives X, but the gates checked Y`, compare `workbench.toml` on `develop` and `integration` first: the jobs read one each. If they are the same, treat the new upstream commits as hostile until you know why.
 - [ ] `patches`: upstream could not be fetched. Patches that need work do not fail this job.
 

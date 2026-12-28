@@ -1510,7 +1510,7 @@ class Workbench:
         say("To change something, start a new branch for each job, before the first edit:")
         say(f"  git switch -c fix/<name> {b.mirror}  # a bug fix or a feature")
         if self.find(b.release):
-            say(f"  git switch -c hotfix/<name> {b.release}  # a fix for a version that is out, without what else is waiting")
+            say(f"  git switch -c hotfix/<name> {b.release}  # a fix for a released version, without the other work that is waiting")
         say(f"  git switch -c fork/<name> {b.integration}  # what only this fork wants, such as its name and README")
         say(f"How to go on from there: git show {b.develop}:docs/fork/README.md")
         return 0
@@ -1620,7 +1620,7 @@ class Repairs:
             [f"git stash && git switch -c {'fork' if fork_only else 'fix'}/<name> {start} && git stash pop",
              # Without this, the edits come back to develop with the next switch.
              f"git commit -am '<what it does>' && git switch {self.b.develop}  # when the change is finished"],
-            f"For a version that is out, start from {self.b.release} instead, and for this fork alone from {self.b.integration}."
+            f"For a released version, start from {self.b.release} instead, and for this fork alone from {self.b.integration}."
             + (f"\nGit does not know these new files yet, and 'git commit -am' leaves them out until you 'git add' them: {some(new)}" if new else ""),
         )
 
