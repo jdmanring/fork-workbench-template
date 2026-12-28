@@ -2829,6 +2829,34 @@ class StackTest(PatchCase):
         self.assertEqual(self.checked()["fix/thing"]["in_develop"], "yes")
 
 
+class EverydayTest(PatchCase):
+    """The recipes of the guide that are used most, one after the other and as they are written."""
+
+    def test_a_patch_fork_only_work_and_an_update(self) -> None:
+        guide = (TOOL.parents[1] / "docs/fork/guide.md").read_text(encoding="utf-8")
+
+        def run(heading: str, count: int, made: str) -> None:
+            blocks = guide[guide.index(f"\n{heading}\n"):].split("```bash\n")[1:count + 1]
+            script = textwrap.dedent("\n".join(re.sub(r"(?m)^ *```.*", "", block, count=1, flags=re.DOTALL) for block in blocks))
+            script = script.replace("python3 tooling/workbench.py", f"'{sys.executable}' '{TOOL}'")
+            self.shell(script.replace("# edit, 'git add' new files, then", f"echo x > {made}; git add {made}"))
+
+        self.git("switch", "-q", "integration")
+        shutil.copytree(TOOL.parents[1] / "docs", self.fork / "docs")
+        self.commit({}, "Add the pages")
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--no-edit", "integration")
+        run("## Make a patch", 3, "thing.txt")
+        run("## Do fork-only work", 1, "ours.txt")
+        self.upstream({"later.txt": "x\n"})
+        run("## Take new upstream commits", 1, "")
+        self.assertEqual(self.git("ls-tree", "--name-only", "develop", "--", "later.txt", "ours.txt", "thing.txt").split(), ["later.txt", "ours.txt", "thing.txt"])
+        self.assertEqual(self.git("ls-tree", "--name-only", "fix/thing", "--", "docs", "ours.txt"), "")
+        self.assertEqual(self.checked()["fix/thing"]["drafts"], "issue+pr")
+        self.assertIn("develop has the same content", self.ok("build"))
+        self.assertNotIn("warning:", self.ok("status"))
+
+
 class UpdateTest(PatchCase):
     def test_the_workbench_is_updated_as_the_guide_says(self) -> None:
         origin, copy = self.tmp / "new-workbench", self.fork.parent / "fork-workbench"
@@ -3399,7 +3427,7 @@ class DocsTest(unittest.TestCase):
             for setting in fields(section):
                 if setting.name not in ("branches", "patches", "gates"):
                     self.assertTrue(f"`{setting.name}`" in guide, setting.name)
-        documented = guide + (self.ROOT / "README.md").read_text(encoding="utf-8")
+        documented = guide + "".join((self.ROOT / name).read_text(encoding="utf-8") for name in ("README.md", "docs/fork/walkthrough.md"))
         parser = workbench.make_parser()
         commands = next(a for a in parser._actions if a.dest == "command").choices
         for name, command in commands.items():

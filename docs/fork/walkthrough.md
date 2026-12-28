@@ -56,6 +56,8 @@ Created upstream-mirror at 1a2b3c4 (upstream/main) and integration on top of it.
 Created develop.
 ```
 
+If the clone already has a remote for the original project under another name, use `--remote NAME` instead of `--upstream`. To follow a branch other than upstream's default, add `--branch NAME`.
+
 `integration` and `develop` now have the script `tooling/workbench.py`, its settings `workbench.toml`, and this documentation in `docs/fork/`. Your `main` is as it was.
 
 If your fork already has changes on `main`, they are still there, and only there. After step 3, [bring them in](guide.md#bring-in-changes-you-already-have).

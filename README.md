@@ -175,7 +175,7 @@ Everything in `docs/fork/` is copied into your fork.
 ## Help, security, contributing, license
 
 - **Report a bug:** [open an issue](https://github.com/jdmanring/fork-workbench/issues). Say what you ran, what it printed, and your system.
-- **Report a vulnerability:** in private, as [SECURITY.md](SECURITY.md) says.
+- **Report a vulnerability,** such as a way to run code through a branch name: [in private](https://github.com/jdmanring/fork-workbench/security/advisories/new), never as an issue. [SECURITY.md](SECURITY.md) says what counts.
 - **Change the workbench itself:** see [CONTRIBUTING.md](CONTRIBUTING.md).
 - **License:** [MIT](LICENSE). You may use, change and sell it, if the license text stays with it. `init` copies that text into your fork. It covers the workbench only, not the project that it manages.
 

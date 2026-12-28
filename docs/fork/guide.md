@@ -59,7 +59,7 @@ It moves no branch and runs no gate. The lines mean:
 | Line | Meaning |
 |---|---|
 | `upstream/main -> integration: 3 commits waiting` | Upstream has three commits that the fork does not have. The number is from the last fetch; `sync` takes them in |
-| `integration -> develop: 2 commits waiting` | Run `git merge --no-edit integration` on `develop` |
+| `integration -> develop: 2 commits waiting` | `develop` lacks them. Run `git switch develop`, then `git merge --no-edit integration` |
 | `develop -> main: 5 commits waiting` | Work that is not released yet |
 | `newest LKG: LKG-20260803-203600` | The last state of `integration` that passed every gate |
 | `gates: build, test` | The gates in `workbench.toml` |
@@ -589,7 +589,7 @@ fork_only = true
 
 ## Adopt the workbench in a fork that has these branches
 
-- [ ] Run `init` in a clone, as the README of Fork Workbench shows. It finds `upstream-mirror` and `integration`, and puts its files on the new branch `fork/workbench`. It replaces an older `sync-upstream.yml` there, brings along your files in `docs/fork/`, even those that only `develop` had, and changes no other branch. If your remote for upstream has another name, add `--remote NAME`. To follow a branch other than upstream's default, add `--branch NAME`.
+- [ ] Run `init` in a clone, as the README of Fork Workbench shows. It finds `upstream-mirror` and `integration`, and puts its files on the new branch `fork/workbench`. It replaces an older `sync-upstream.yml` there, brings along your files in `docs/fork/`, even those that only `develop` had, and changes no other branch.
 - [ ] On `fork/workbench`, remove the scripts that this replaces, for example `git rm -r tooling/sync-upstreams`.
 - [ ] Copy the old list of protected files and the old gates to `workbench.toml`.
 - [ ] Run `python3 tooling/workbench.py gates`. It MUST pass.
@@ -618,7 +618,7 @@ git switch develop
 git merge --no-edit integration
 ```
 
-You have probably edited the scheduled workflow, so compare it, and carry over by hand what is new:
+The scheduled workflow has your own steps for the toolchain. Compare it, and carry over by hand what is new:
 
 ```bash
 git diff --no-index .github/workflows/sync-upstream.yml ../fork-workbench/.github/workflows/sync-upstream.yml

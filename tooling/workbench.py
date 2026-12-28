@@ -24,7 +24,7 @@ import sys
 
 if __name__ == "__main__" and not sys.flags.safe_path:
     # Python looks here first, and upstream can add a file such as tooling/json.py. It would run
-    # instead of the standard library, also in the job that holds the token. This is why there is
+    # instead of the standard library, even in the job that holds the token. This is why there is
     # no "from __future__ import" above: that is an import from the same place.
     del sys.path[0]
 
@@ -515,6 +515,9 @@ class Outdated:
 
 
 class Workbench:
+    """One method for each command. A branch moves only through move_branch, after the gates passed on
+    the commit that it moves to."""
+
     def __init__(self, git: Git, config: Config) -> None:
         self.git = git
         self.config = config
@@ -765,6 +768,8 @@ class Workbench:
         return commit
 
     def sync(self, args: argparse.Namespace) -> int:
+        """Moves the mirror first and integration last. The mirror only says what upstream has, so it
+        needs no gate, and a sync that stops leaves integration as it was."""
         c = self.config
         self.check_gate_names(args.skip)
         integration = self.require(c.branches.integration)
@@ -989,6 +994,7 @@ class Workbench:
         return stored.stdout.replace("\r\n", "\n") if stored and stored.returncode == 0 else None
 
     def inspect(self, branch: str, commit: str, upstream: str) -> Patch:
+        """The state of one patch against upstream. It merges in memory, and touches no branch or file."""
         git, settings = self.git, self.config.patches
         patch = Patch(branch, commit, commits=git.count("--no-merges", commit, f"^{upstream}"))
         texts = {kind: self.draft(kind, branch) for kind in ("issue", "pr")}
@@ -1236,6 +1242,8 @@ class Workbench:
     # ── Build ──
 
     def build(self, args: argparse.Namespace) -> int:
+        """Starts from integration every time. A patch that does not fit is left out and named, and the
+        exit status is then 1, although candidate has moved to what did fit."""
         b = self.config.branches
         staged = Staged(self, "build", b.candidate)
         if args.abort:
@@ -1359,6 +1367,7 @@ class Workbench:
     # ── Release ──
 
     def release(self, args: argparse.Namespace) -> int:
+        """Has no way to skip a gate, on purpose."""
         b = self.config.branches
         staged = Staged(self, "release", b.release)
         if args.abort:
@@ -1415,6 +1424,8 @@ class Workbench:
         return [(name, sha) for name, sha in (row.split(" ") for row in rows)]
 
     def rollback(self, args: argparse.Namespace) -> int:
+        """The only command that takes commits away from a branch. It refuses once develop has them, as
+        the next merge would bring them back."""
         name = self.config.branches.integration
         current, mirror = self.require(name), self.config.branches.mirror
         # A clone that only pulled integration has an old mirror, so look at every copy of upstream.
