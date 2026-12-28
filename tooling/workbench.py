@@ -1018,7 +1018,9 @@ class Workbench:
         return not conflicts and not more and now != new
 
     def renewal(self, name: str) -> str:
-        return f"git rebase --force-rebase {self.config.branches.mirror} {shlex.quote(name)}"
+        # 'git rebase' does not find a branch that only origin has, and 'git switch' makes a local one.
+        switch = "" if self.git.branch(name) else f"git switch {shlex.quote(name)} && "
+        return f"{switch}git rebase --force-rebase {self.config.branches.mirror} {shlex.quote(name)}"
 
     def in_develop(self, commit: str) -> str:
         develop = self.find(self.config.branches.develop)
@@ -1395,7 +1397,9 @@ class Repairs:
 
     def __init__(self, bench: Workbench) -> None:
         self.bench, self.git, self.config, self.b = bench, bench.git, bench.config, bench.config.branches
-        self.mirror, self.integration, self.develop = (bench.find(n) for n in (self.b.mirror, self.b.integration, self.b.develop))
+        # Local copies, as in a fresh clone the steps would name branches that only origin has.
+        self.mirror, self.integration, self.develop, self.release = (
+            bench.local(name) for name in (self.b.mirror, self.b.integration, self.b.develop, self.b.release))
         self.upstream = self.git.commit(self.config.upstream_ref) or self.mirror or ""
 
     def show(self) -> None:
@@ -1408,7 +1412,7 @@ class Repairs:
     def look(self) -> None:
         if self.mirror is None or self.integration is None or self.develop is None:
             return
-        for check in (self.unfinished, self.uncommitted, self.on_mirror, self.merged_by_hand, self.waiting_revert, self.waiting_conflict,
+        for check in (self.unfinished, self.uncommitted, self.behind, self.on_mirror, self.merged_by_hand, self.waiting_revert, self.waiting_conflict,
                       self.unchecked, self.moved, self.in_integration, self.taken_back, self.only_released, self.strays):
             problem = check()
             if problem and problem.steps:
@@ -1432,7 +1436,7 @@ class Repairs:
 
     def fork_only(self, paths: Sequence[str]) -> set[str]:
         """Those of the paths that belong to the fork, so that a change of them is never a patch."""
-        tree = [path for path in (*self.config.protected, *SHIPPED, CONFIG_NAME)]
+        tree = (*self.config.protected, *SHIPPED, CONFIG_NAME)
         return {path for path in paths if any(path == t or path.startswith(t.rstrip("/") + "/") for t in tree)}
 
     def unfinished(self) -> Problem | None:
@@ -1457,6 +1461,7 @@ class Repairs:
         fork_only = len(self.fork_only(paths)) == len(paths)
         start = self.b.integration if fork_only else self.b.mirror
         text = f"{some(paths)} changed on {branch}, and not committed. That is no place to make changes."
+        new = self.git.paths("ls-files", "--others", "--exclude-standard", "-z")
         edits = self.git.run("stash", "create", check=False).stdout.strip()
         if not edits or self.git.carry("HEAD", edits, start)[1]:
             if branch != self.b.develop:
@@ -1467,8 +1472,20 @@ class Repairs:
             [f"git stash && git switch -c {'fork' if fork_only else 'fix'}/<name> {start} && git stash pop",
              # Without this, the edits come back to develop with the next switch.
              f"git commit -am '<what it does>' && git switch {self.b.develop}  # when the change is finished"],
-            f"For a version that is out, start from {self.b.release} instead, and for this fork alone from {self.b.integration}.",
+            f"For a version that is out, start from {self.b.release} instead, and for this fork alone from {self.b.integration}."
+            + (f"\nGit does not know these new files yet, and 'git commit -am' leaves them out until you 'git add' them: {some(new)}" if new else ""),
         )
+
+    def behind(self) -> Problem | None:
+        """What others have published would look like stray work, as develop can have it before integration does."""
+        for name in (self.b.mirror, self.b.integration, self.b.develop, self.b.release):
+            here, copy = self.git.branch(name), f"{self.config.origin_remote}/{name}"
+            there = self.git.commit(f"refs/remotes/{copy}")
+            # If both have commits of their own, a push says so.
+            if here and there and here != there and self.git.is_ancestor(here, there):
+                return Problem(f"{name} is behind {copy}: somebody has published newer work.",
+                               [f"git switch {name} && git merge --ff-only {copy} && git switch {self.b.develop}"])
+        return None
 
     def restore(self, merge: str, before: str, target: str) -> list[str]:
         """Give back the fork's own files that a merge by hand has changed."""
@@ -1583,12 +1600,14 @@ class Repairs:
 
     @functools.cached_property
     def fork_work(self) -> dict[str, set[str]]:
-        """The commits on integration that change files of the fork, with the lines that they add. A copy is no part of a patch."""
-        return {key: self.added(sha) for key, sha in self.versions("--first-parent", self.integration or "").items()
+        """The commits on integration that change files of the fork, with their lines. A copy is no part of a patch."""
+        return {key: self.rows(sha) for key, sha in self.versions("--first-parent", self.integration or "").items()
                 if self.fork_only(self.changes(sha))}
 
-    def added(self, commit: str) -> set[str]:
-        return {row for row in self.git.lines("diff", "--no-color", "--no-ext-diff", "--no-renames", "-U0", f"{commit}^", commit) if row[:1] == "+"}
+    def rows(self, commit: str) -> set[str]:
+        """The lines that a commit adds and removes, with their sign."""
+        rows = self.git.lines("diff", "--no-color", "--no-ext-diff", "--no-renames", "-U0", f"{commit}^", commit)
+        return {row for row in rows if row[:1] in ("+", "-") and not row.startswith(("+++ ", "--- "))}
 
     @functools.cached_property
     def fork_line(self) -> set[str]:
@@ -1602,7 +1621,7 @@ class Repairs:
         line = self.git.lines("rev-list", "--first-parent", commit, *beyond)
         own = list(itertools.takewhile(lambda sha: sha not in fork, line))
         merges = set(self.git.lines("rev-list", "--merges", commit, *beyond))
-        copies = {sha for key, sha in self.versions(commit).items() if key in self.fork_work and self.fork_only(self.changes(sha)) and self.added(sha) <= self.fork_work[key]}
+        copies = {sha for key, sha in self.versions(commit).items() if key in self.fork_work and self.fork_only(self.changes(sha)) and self.rows(sha) <= self.fork_work[key]}
         foreign = bool(copies) or not fork.isdisjoint(self.git.lines("rev-list", commit, *beyond))
         return [sha for sha in own if sha not in merges | copies], foreign
 
@@ -1630,6 +1649,9 @@ class Repairs:
                     auto = self.git.commit_tree(tree)
                     more.append(f"git diff --binary --no-renames {self.git.short(auto)} {self.git.short(merge)} | git apply --3way --index "
                                 "&& git commit -m '<what it does>'")
+            if own and not picks and not more and self.git.commit(f"refs/remotes/{self.config.origin_remote}/{name}"):
+                warn(f"{text} Upstream has all of its own changes, so it can go: rename it here, and delete it on {self.config.origin_remote}")
+                continue
             if own and not picks and not more:
                 return Problem(f"{text} Upstream has all of its own changes, so it can go.",
                                [f"git branch -m {shlex.quote(name)} dropped/{shlex.quote(name)}"])
@@ -1697,7 +1719,7 @@ class Repairs:
     def only_released(self) -> Problem | None:
         """A hotfix is made on the release branch, and the bug comes back with the next rebuild if develop does not get it."""
         git, b, develop = self.git, self.b, self.develop or ""
-        release = self.bench.find(b.release)
+        release = self.release
         if release is None:
             return None
         rows = [row.split("\0") for row in git.lines(
@@ -1749,7 +1771,7 @@ class Repairs:
                 return sha
             # The patch or develop has changed since then. Lines in common alone can also come from the same work done twice.
             version = in_develop.get(git.out("log", "-1", "--format=%at %ae %s", sha))
-            if version and self.has_part_of(version):
+            if version and not self.rows(version).isdisjoint(self.rows(sha)) and self.has_part_of(version):
                 return version
             # Taken according to the history, but it does not apply: the content was settled by hand.
             settled = conflicts and (git.is_ancestor(sha, develop) or f"- {sha}" in self.cherry(self.patches[name]))

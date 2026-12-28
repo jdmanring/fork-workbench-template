@@ -778,6 +778,10 @@ class PatchCase(ForkCase):
         self.git("switch", "-q", before)
         return sha
 
+    def shell(self, script: str) -> None:
+        done = subprocess.run(["bash", "-e", "-c", script], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
     def follow_steps(self, output: str) -> None:
         steps = re.findall(r"^  \d\. (.+)$", output, re.MULTILINE)
         self.assertNotEqual(steps, [], output)
@@ -1410,6 +1414,15 @@ class RepairTest(PatchCase):
         self.assertEqual(self.git("branch", "--show-current"), "develop")
         self.assertEqual(self.git("diff", "--name-only", "upstream-mirror", "fix/found").split(), ["app.txt", "new.txt"])
 
+    def test_new_files_beside_the_edits_are_named(self) -> None:
+        """'git commit -am' leaves them out without a word."""
+        (self.fork / "app.txt").write_text("mine\n")
+        (self.fork / "new.txt").write_text("mine\n")
+        output = self.ok("status")
+        self.assertRegex(output, "Git does not know these new files yet, .*: new.txt")
+        (self.fork / "new.txt").unlink()
+        self.assertNotIn("does not know", self.ok("status"))
+
     def test_edits_that_belong_to_the_fork_start_from_integration(self) -> None:
         (self.fork / "README.md").write_text("mine\n")
         self.assertIn("git switch -c fork/<name> integration", self.settle()[0])
@@ -1664,6 +1677,27 @@ class RepairTest(PatchCase):
         self.settle()
         self.assertIn("b.txt", self.git("diff", "--name-only", "upstream-mirror", "fix/a").split())
 
+    def test_a_commit_that_was_amended_into_something_else(self) -> None:
+        """The same author, date and subject do not make it the same work."""
+        self.patch("fix/a", {"a.txt": "x\n"})
+        self.git("cherry-pick", "fix/a")
+        self.git("switch", "-q", "fix/a")
+        self.git("rm", "-q", "a.txt")
+        (self.fork / "b.txt").write_text("y\n")
+        self.git("add", "b.txt")
+        self.git("commit", "-q", "--amend", "--no-edit")
+        self.git("switch", "-q", "develop")
+        self.assertRegex(self.settle()[0], "not on integration: a.txt\\. ")
+
+    def test_a_changed_line_that_was_amended(self) -> None:
+        self.patch("fix/a", {"app.txt": "first try\n"})
+        self.git("cherry-pick", "fix/a")
+        self.git("switch", "-q", "fix/a")
+        (self.fork / "app.txt").write_text("second try\n")
+        self.git("commit", "-q", "-a", "--amend", "--no-edit")
+        self.git("switch", "-q", "develop")
+        self.assertNotIn("warning:", self.ok("status"))
+
     def test_two_commits_with_the_same_subject(self) -> None:
         self.patch("fix/a", {"a.txt": "x\n"})
         self.git("cherry-pick", "fix/a")
@@ -1717,6 +1751,62 @@ class RepairTest(PatchCase):
         output = self.ok("status")
         self.assertRegex(output, "Which of these commits belong to it: .*patch fix/a")
         self.assertIn("cherry-pick <those that belong to it", output)
+
+
+class SecondCloneTest(PatchCase):
+    """Somebody else clones the fork. Git makes one local branch there, and the rest is on origin alone."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.git("branch", "-f", "main", "upstream-mirror")
+        self.patch("fix/a", {"a.txt": "x\n"})
+        self.publish()
+        self.first, self.fork = self.fork, self.tmp / "second"
+        self.git("clone", "-q", "-b", "develop", str(self.origin), str(self.fork), cwd=self.tmp)
+
+    def publish(self) -> None:
+        self.git("push", "-q", "origin", "--all")
+        self.git("push", "-q", "origin", "--tags")
+
+    def test_the_first_commands_work(self) -> None:
+        for remote in (False, True):
+            with self.subTest(upstream=remote):
+                if remote:
+                    self.git("remote", "add", "upstream", str(self.up))
+                    self.git("fetch", "-q", "upstream")
+                output = self.ok("status")
+                self.assertNotIn("warning:", output)
+                commands = re.findall(r"^  (git switch -c [^#]+)", output, re.MULTILINE)
+                self.assertEqual(len(commands), 3)
+                for command in commands:
+                    self.shell(command.replace("<name>", f"found{remote}"))
+                self.git("switch", "-q", "develop")
+
+    def test_stray_work_and_a_patch_that_is_on_origin_alone(self) -> None:
+        self.commit({"mine.txt": "x\n"}, "stray")
+        self.assertIn("not on integration: mine.txt. ", self.settle()[0])
+        self.git("switch", "-q", "integration")
+        self.git("merge", "-q", "--no-ff", "--no-edit", "origin/fix/a")
+        self.git("switch", "-q", "develop")
+        self.assertIn("fix/a is in integration too", self.settle()[0])
+        self.assertIn("  merged: fix/a", self.ok("build"))
+
+    def test_what_a_colleague_has_published_is_not_stray(self) -> None:
+        self.ok("status")
+        second, self.fork = self.fork, self.first
+        self.git("switch", "-q", "integration")
+        self.commit({"README.md": "own\n"}, "own")
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.publish()
+        self.fork = second
+        self.git("pull", "-q")
+        self.assertRegex(self.settle()[0], "^integration is behind origin/integration")
+        self.assertEqual(self.sha("integration"), self.sha("origin/integration"))
+        self.git("switch", "-q", "integration")
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        self.assertRegex(self.settle()[0], "^integration is behind origin/integration")
+        self.assertEqual(self.sha("integration"), self.sha("origin/integration"))
 
 
 class StrayStepsTest(PatchCase):
@@ -1868,10 +1958,6 @@ class TakenBackTest(PatchCase):
         if not upto and self.checked()["fix/thing"]["in_develop"] == "no":
             self.shell(again)
 
-    def shell(self, script: str) -> None:
-        done = subprocess.run(["bash", "-e", "-c", script], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-
     def merge(self, name: str) -> None:
         self.git("switch", "-q", "integration")
         self.git("merge", "-q", "--no-edit", "--no-ff", name)
@@ -1993,10 +2079,6 @@ class StackTest(PatchCase):
         guide = (TOOL.parents[1] / "docs/fork/guide.md").read_text(encoding="utf-8")
         block = guide[guide.index(heading):].split("```bash\n")[number + 1].split("```")[0]
         return block.replace("python3 tooling/workbench.py", f"'{sys.executable}' '{TOOL}'")
-
-    def shell(self, script: str) -> None:
-        done = subprocess.run(["bash", "-e", "-c", script], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_patches_that_build_on_each_other_as_the_guide_says(self) -> None:
         self.patch("fix/first", {"first.txt": "x\n"})

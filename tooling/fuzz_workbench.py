@@ -34,17 +34,17 @@ class Fork(PatchCase):
     def runTest(self) -> None:
         """unittest wants one."""
 
-    def shell(self, script: str) -> tuple[int, str]:
+    def bash(self, script: str) -> tuple[int, str]:
         done = subprocess.run(["bash", "-c", script], cwd=self.fork, env=self.env, capture_output=True, text=True, errors="replace", check=False)
         return done.returncode, done.stdout + done.stderr
 
     def marks(self, *revisions: str) -> set[str]:
         """The marks in the files of these revisions. Without one: in the files that are checked out."""
-        return set(re.findall(MARK, self.shell(f"git grep -hIE 'mark[0-9]+x' {shlex.join(revisions)}")[1]))
+        return set(re.findall(MARK, self.bash(f"git grep -hIE 'mark[0-9]+x' {shlex.join(revisions)}")[1]))
 
     def marks_anywhere(self) -> set[str]:
-        names = self.git("for-each-ref", "--format=%(refname:short)", "refs/heads").split()
-        return self.marks(*(name for name in names if name != "candidate" and not name.startswith("workbench/"))) | self.marks()
+        names = self.git("for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin").split()
+        return self.marks(*(name for name in names if not re.search(r"/candidate$|/workbench/|/HEAD$", name))) | self.marks()
 
 
 class Run:
@@ -79,9 +79,9 @@ class Run:
 
     def do(self, script: str) -> bool:
         self.tick()
-        code, _ = self.fork.shell(f"set -e; {script}")
+        code, _ = self.fork.bash(f"set -e; {script}")
         if code:
-            self.fork.shell("git merge --abort; git cherry-pick --abort; git revert --abort; git rebase --abort; git reset -q --hard")
+            self.fork.bash("git merge --abort; git cherry-pick --abort; git revert --abort; git rebase --abort; git reset -q --hard")
         self.log.append(f"{'   ' if code == 0 else 'xx '}{script}")
         return code == 0
 
@@ -121,6 +121,7 @@ class Run:
             self.fork.upstream({f"m{self.number}.txt": f"{mark}\n"})
         elif kind == "readme":
             self.fork.upstream({"README.md": f"upstream {mark}\n"})
+            self.undone.add(mark)  # The next one replaces it.
         else:
             lines = (self.fork.up / "shared.txt").read_text().split("\n")
             lines[99 if self.random.random() < 0.25 else self.number * 9 % 190] += f" {mark}"
@@ -249,6 +250,15 @@ class Run:
     def rollback(self) -> None:
         self.tool("rollback", "--yes")
 
+    def second_clone(self) -> None:
+        """Somebody else goes on, in a clone where most branches are on origin alone."""
+        fork, second = self.fork, self.fork.tmp / "second"
+        self.do("git push -q --force origin --all; git push -q --force origin --tags")
+        fork.git("clone", "-q", "-b", "develop", str(fork.origin), str(second), cwd=fork.tmp)
+        fork.fork = second
+        if self.random.random() < 0.7:
+            self.do(f"git remote add upstream '{fork.up}'; git fetch -q upstream")
+
     def leave_edits(self) -> None:
         self.do("git switch -q develop")
         edits = (f"echo {self.mark()} > app.txt", f"echo {self.mark()} >> README.md", self.edit("file"), self.edit("shared"), self.touch_a_mark())
@@ -256,7 +266,7 @@ class Run:
 
     def leave_a_conflict(self) -> None:
         self.tick()
-        self.fork.shell("git switch -q develop; git merge -q --no-edit integration || git merge -q --no-edit upstream/main || git cherry-pick fix/p0")
+        self.fork.bash("git switch -q develop; git merge -q --no-edit integration || git merge -q --no-edit upstream/main || git cherry-pick fix/p0")
         self.log.append("   merged until something stopped")
 
     # ── What has to hold ──
@@ -269,17 +279,17 @@ class Run:
         if step.startswith("in each"):
             script = KEEP_BOTH + ("git commit -q --no-edit" if "git commit" in step else "true")
         self.tick()
-        code, text = self.fork.shell(script)
+        code, text = self.fork.bash(script)
         self.log.append(f"  {code} {step}")
         if code and "CONFLICT" in text and "stops with CONFLICT" in comment:
             return None  # The next step is to settle it.
         if code and "CONFLICT" in text and "stops with CONFLICT" in output:
             self.log.append("    keep both sides")
             if "git merge" in script:
-                code, text = self.fork.shell(KEEP_BOTH + "git commit -q --no-edit")
+                code, text = self.fork.bash(KEEP_BOTH + "git commit -q --no-edit")
             else:
                 again = f"{KEEP_BOTH} GIT_EDITOR=true git cherry-pick --continue && break"
-                code, text = self.fork.shell(f"for i in 1 2 3 4 5 6; do {again}; done; test ! -e .git/CHERRY_PICK_HEAD")
+                code, text = self.fork.bash(f"for i in 1 2 3 4 5 6; do {again}; done; test ! -e .git/CHERRY_PICK_HEAD")
         if code:
             self.log.append(text)
             return f"a step failed: {step}"
@@ -295,6 +305,8 @@ class Run:
                 return None
             self.log.append(output[output.index("warning:"):].partition("\n")[0])
             steps = re.findall(r"^  \d+\. (.+)$", output, re.MULTILINE)
+            if "By hand, as they build on other changes" in output and not steps:
+                return None  # Nothing is silent here, and a person has to look.
             if not steps:
                 return f"no steps: {output[output.index('warning:'):]}"
             if "<those that belong to it" in output:
@@ -314,7 +326,7 @@ class Run:
             code, output = self.tool("build", "--resolve")
             self.asked = True
             while code and (folder := re.search(r"commit in (.+?), then run", output)):
-                code, text = self.fork.shell(f"cd {shlex.quote(folder[1])} && {KEEP_BOTH} git commit -q --no-edit")
+                code, text = self.fork.bash(f"cd {shlex.quote(folder[1])} && {KEEP_BOTH} git commit -q --no-edit")
                 if code:
                     return f"cannot settle: {text}"
                 code, output = self.tool("build")
@@ -326,18 +338,20 @@ class Run:
             for _ in range(self.random.randint(min(most, 4) if most > 3 else 0, most)):
                 getattr(self, self.random.choice(kinds))()
         self.do("git switch -q develop")
+        if self.random.random() < 0.2:
+            self.second_clone()
         self.random.choice([lambda: None] * 6 + [self.leave_edits, self.leave_a_conflict])()
         develop, anywhere = fork.marks("develop"), fork.marks_anywhere()
         if problem := self.follow_status():
             return problem
-        fork.shell("git switch -q develop")
+        fork.bash("git switch -q develop")
         if lost := develop - fork.marks("develop") - self.undone:
             return f"lost from develop: {lost}"
-        if lost := anywhere - fork.marks_anywhere() - self.undone - fork.marks("upstream/main"):
+        if lost := anywhere - fork.marks_anywhere() - self.undone - fork.marks("upstream-mirror") - fork.marks("upstream/main"):
             return f"lost from every branch: {lost}"
         if "upstream mark" in fork.git("show", "develop:README.md"):
             return "develop has the README of upstream"
-        if "<those that belong to it" in fork.tool("status")[1]:
+        if re.search("<those that belong to it|By hand, as they build", fork.tool("status")[1]):
             return None
         if problem := self.follow_build():
             return problem
