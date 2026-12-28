@@ -16,6 +16,7 @@ python3 tooling/test_workbench.py SyncTest             # one class
 python3 tooling/test_workbench.py SyncTest.test_abort  # one test
 uv run --no-project --python 3.11 python tooling/test_workbench.py   # oldest supported Python
 uvx --from actionlint-py actionlint                    # after editing a workflow
+python3 tooling/fuzz_workbench.py 300                  # after editing the class Repairs, see below
 ```
 
 A push is not tested on macOS by GitHub (see `test.yml`), so run all tests on a Mac before it. `python3` MUST be 3.11 or newer on its `PATH`, as `WorkflowTest` calls it by that name.
@@ -41,6 +42,8 @@ Properties that a change must keep:
 ## Tests
 
 `ForkCase` in `test_workbench.py` creates an upstream, a fork and an origin as real repositories, and every test runs the script as a subprocess. When adding a check to the script, break it on purpose once and see its test fail.
+
+`fuzz_workbench.py` does random careless work in small forks and then follows the printed steps literally, the way a careless agent does. It prints the seed of each fork that ends badly; `1 --seed N -v` shows what happened there. Turn each finding into a test in `RepairTest`. It is not part of a push or of CI.
 
 `DocsTest` fails when a setting or command is missing from the documentation, a message of the script is missing from the runbook, a command would open an editor, or a link leads nowhere. Some recipes of the guide are run as they are written: `RemoveTest`, `HotfixTest`, `StrayTest`.
 

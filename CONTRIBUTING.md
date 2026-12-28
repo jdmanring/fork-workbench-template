@@ -26,3 +26,11 @@ python3 tooling/test_workbench.py SyncTest.test_abort  # one test
 ```
 
 The tests create real repositories in the temporary directory and run the script on them. They use no network.
+
+After a change to what `status` finds or advises, also run:
+
+```bash
+python3 tooling/fuzz_workbench.py 300
+```
+
+It does random careless work in 300 small forks, follows the steps that `status` prints, and names the forks where one failed or work was lost. Look at one with `fuzz_workbench.py 1 --seed <its number> -v`, and turn what you find into a test in `RepairTest`.
