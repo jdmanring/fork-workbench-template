@@ -159,7 +159,13 @@ git switch develop
 git cherry-pick upstream-mirror..fix/thing
 ```
 
-If it builds on another branch of yours, see [A patch that builds on another](#a-patch-that-builds-on-another).
+**A branch that builds on another branch of yours:** the list also has the commits of the other one. Bring in the other one first, as above. Then take only the rest, or the first change comes into `develop` twice:
+
+```bash
+git branch --no-track fix/second origin/<second branch>
+git switch develop
+git cherry-pick fix/thing..fix/second
+```
 
 **On `main`, all together.** List them:
 

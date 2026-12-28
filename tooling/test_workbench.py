@@ -1116,6 +1116,416 @@ class TwinTest(PatchCase):
         self.assertEqual(self.show("develop:x.c") + "\n", self.source("new", "B"))
         self.assertEqual(self.show("integration:x.c") + "\n", self.source("new", "B"))
 
+    def stacked(self, second: str = "fix/c") -> str:
+        """A patch that builds on fix/b and changes its code, and upstream moves on. The result is what develop should have."""
+        def better(text: str) -> str:
+            return text.replace("B_flush();", "B_flush_better();")
+
+        self.patch(second, {"x.c": better(self.source("old", "B"))}, start="fix/b")
+        self.git("switch", "-q", "develop")
+        self.upstream({"x.c": self.source("new")})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        return better(self.source("new", "B"))
+
+    def follow(self) -> None:
+        output = self.ok("status")
+        self.assertIn("develop has the code of a commit twice", output)
+        self.assertNotIn("git switch fix/", output)
+        for step in re.findall(r"^  \d+\. (.+)$", output, re.MULTILINE):
+            subprocess.run(["bash", "-ec", step], cwd=self.fork, env=self.env, check=True, capture_output=True)
+        self.assertNotIn("warning:", self.ok("status"))
+
+    def test_a_patch_picked_again_with_the_one_that_builds_on_it(self) -> None:
+        """An agent did this in a trial. The second copy went into a patch, and then into a release."""
+        wanted = self.stacked()
+        self.git("cherry-pick", "fix/b")
+        self.git("cherry-pick", "upstream-mirror..fix/c")
+        self.assertEqual(self.show("develop:x.c").count("#elif B"), 2)
+        self.follow()
+        self.assertEqual(self.show("develop:x.c") + "\n", wanted)
+
+    def test_a_second_copy_after_other_work(self) -> None:
+        wanted = self.stacked()
+        self.git("cherry-pick", "fix/b")
+        self.git("merge", "-q", "--no-edit", "fix/c")
+        if self.show("develop:x.c").count("#elif B") != 2:
+            self.skipTest("this Git does not double it here")
+        self.follow()
+        self.assertEqual(self.show("develop:x.c") + "\n", wanted)
+
+    def test_a_patch_that_was_picked_and_then_squashed_with_newer_code(self) -> None:
+        """The squash brings what upstream has changed, too. Beside code that looks like it, Git sees a conflict with that."""
+        self.upstream({"x.c": self.source("new")})
+        self.git("cherry-pick", "fix/b")
+        self.git("fetch", "-q", "upstream")
+        self.git("rebase", "-q", "upstream/main", "fix/b")
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--squash", "fix/b")
+        self.git("commit", "-q", "-m", "squash")
+        for number in range(5):
+            steps = re.findall(r"^  \d+\. (.+)$", self.ok("status").partition("To put it right:")[2], re.MULTILINE)
+            for step in steps:
+                script = step.partition("  # ")[0].replace("<name>", f"found{number}").replace("<what it does>", "found")
+                subprocess.run(["bash", "-ec", script], cwd=self.fork, env=self.env, check=True, capture_output=True)
+            if not steps:
+                break
+        self.assertNotIn("warning:", self.ok("status"))
+        self.assertEqual(self.show("develop:x.c") + "\n", self.source("new", "B"))
+
+    def test_a_patch_picked_twice_and_improved_in_its_branch(self) -> None:
+        """What develop does not have yet is not to be taken out of the patch."""
+        self.upstream({"x.c": self.source("new")})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        for _ in range(2):
+            self.git("cherry-pick", "fix/b")
+        self.git("switch", "-q", "fix/b")
+        (self.fork / "more.txt").write_text("improved\n")
+        self.git("add", "more.txt")
+        self.git("commit", "-q", "--amend", "--no-edit")
+        self.git("switch", "-q", "develop")
+        self.follow()
+        self.assertEqual(self.show("develop:x.c") + "\n", self.source("new", "B"))
+        self.assertEqual(self.show("fix/b:more.txt"), "improved")
+
+    def test_three_copies(self) -> None:
+        self.upstream({"x.c": self.source("new")})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        for _ in range(3):
+            self.git("cherry-pick", "fix/b")
+        self.git("rebase", "-q", "upstream-mirror", "fix/b")
+        self.git("switch", "-q", "develop")
+        self.assertEqual(self.show("develop:x.c").count("#elif B"), 3)
+        for _ in range(3):
+            if "warning:" in self.ok("status"):
+                for step in re.findall(r"^  \d+\. (.+)$", self.ok("status"), re.MULTILINE):
+                    self.assertNotIn("git switch fix/", step)
+                    subprocess.run(["bash", "-ec", step], cwd=self.fork, env=self.env, check=True, capture_output=True)
+        self.assertNotIn("warning:", self.ok("status"))
+        self.assertEqual(self.show("develop:x.c") + "\n", self.source("new", "B"))
+
+    def test_a_patch_that_builds_on_an_older_version_of_another(self) -> None:
+        wanted = self.stacked()
+        self.git("rebase", "-q", "upstream-mirror", "fix/b")
+        self.git("switch", "-q", "develop")
+        code, output = self.tool("build")
+        self.assertEqual(code, 1, output)
+        self.assertIn("LEFT OUT: fix/c, it builds on an older version of fix/b", output)
+        steps = re.findall(r"^  \d+\. (.+)$", self.ok("status").partition("To put it right:")[2], re.MULTILINE)
+        self.assertEqual(len(steps), 1)
+        subprocess.run(["bash", "-ec", steps[0]], cwd=self.fork, env=self.env, check=True, capture_output=True)
+        self.assertEqual(self.git("log", "--format=%s", "fix/b..fix/c"), "patch fix/c")
+        self.assertNotIn("warning:", self.ok("status"))
+        self.ok("build")
+        self.assertEqual(self.show("candidate:x.c") + "\n", wanted)
+
+    def test_a_patch_that_builds_on_another_one_that_was_amended(self) -> None:
+        self.stacked()
+        self.git("switch", "-q", "fix/b")
+        (self.fork / "more.txt").write_text("improved\n")
+        self.git("add", "more.txt")
+        self.git("commit", "-q", "--amend", "--no-edit", env={**self.env, "GIT_COMMITTER_DATE": "2030-01-01T00:00:00Z"})
+        self.git("switch", "-q", "develop")
+        self.assertIn("LEFT OUT: fix/c, it builds on an older version of fix/b", self.tool("build")[1])
+        step = re.findall(r"^  \d+\. (.+)$", self.ok("status").partition("To put it right:")[2], re.MULTILINE)[0]
+        subprocess.run(["bash", "-ec", step], cwd=self.fork, env=self.env, check=True, capture_output=True)
+        self.tool("build")
+        self.assertEqual(self.show("candidate:x.c").count("#elif B"), 1)
+
+    def amend_the_lower_one(self) -> None:
+        self.stacked()
+        self.git("switch", "-q", "fix/b")
+        self.commit({"x.c": self.source("old", "B").replace("return -1;", "return -EIO;")}, "better")
+        self.git("reset", "-q", "--soft", "HEAD~1")
+        self.git("commit", "-q", "--amend", "--no-edit", env={**self.env, "GIT_COMMITTER_DATE": "2030-01-01T00:00:00Z"})
+        self.git("switch", "-q", "develop")
+
+    def test_a_line_was_replaced_in_the_newer_version(self) -> None:
+        """The history of the branch in this clone says which version is the older one."""
+        self.amend_the_lower_one()
+        output = self.ok("status")
+        self.assertIn("fix/c builds on an older version of fix/b", output)
+        self.assertNotIn("range-diff", output)
+
+    def test_a_version_that_is_only_on_origin(self) -> None:
+        for gone in ("fix/b", "fix/c"):
+            with self.subTest(gone):
+                self.doCleanups()
+                self.setUp()
+                self.amend_the_lower_one()
+                self.git("push", "-q", "origin", "fix/b", "fix/c")
+                self.git("branch", "-q", "-D", gone)
+                output = self.tool("build")[1]
+                self.assertNotIn("error:", output)
+                self.assertIn("LEFT OUT: fix/c", output)
+                self.assertNotIn("cannot tell", self.ok("status"))
+
+    def test_two_versions_of_a_commit_that_differ(self) -> None:
+        """In another clone nobody knows whether one replaces the other. The command would drop a version, so a person decides."""
+        self.amend_the_lower_one()
+        self.git("reflog", "expire", "--expire=all", "--all")
+        self.assertIn("LEFT OUT: fix/c, it has another version of a commit of fix/b", self.tool("build")[1])
+        output = self.ok("status")
+        self.assertIn("fix/c and fix/b have different versions of the same commit", output)
+        steps = re.findall(r"^  \d+\. (.+)$", output.partition("To put it right:")[2], re.MULTILINE)
+        shown = subprocess.run(["bash", "-ec", steps[0]], cwd=self.fork, env=self.env, check=True, capture_output=True, text=True).stdout
+        self.assertIn("return -EIO;", shown)
+
+    def test_two_halves_of_a_commit_are_no_versions(self) -> None:
+        """'git commit -C' gives both the same author, date and subject. Neither may be left out."""
+        body = "".join(f"line {number}\n" for number in range(40))
+        self.upstream({"l.txt": body})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        for name, line, year in (("fix/one", 3, 2026), ("fix/two", 33, 2030)):
+            self.git("switch", "-q", "-c", name, "upstream-mirror")
+            (self.fork / "l.txt").write_text(body.replace(f"line {line}\n", f"line {line} of {name}\n"))
+            dates = {"GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": f"{year}-01-01T00:00:00Z"}
+            self.git("commit", "-qam", "both halves", env={**self.env, **dates})
+            self.git("switch", "-q", "develop")
+        self.assertNotIn("LEFT OUT", self.tool("build")[1])
+        self.assertNotIn("version", self.ok("status").partition("warning:")[2])
+
+    def test_a_version_can_differ_in_what_adds_no_lines(self) -> None:
+        for change in (lambda: (self.fork / "empty").write_text(""), lambda: (self.fork / "app.txt").chmod(0o755),
+                       lambda: (self.fork / "app.txt").write_text(""), lambda: (self.fork / "app.txt").write_text("\0 binary"),
+                       lambda: (self.fork / "app.txt").write_bytes(b"1\r\n")):
+            with self.subTest():
+                self.doCleanups()
+                self.setUp()
+                self.git("switch", "-q", "fix/b")
+                change()
+                self.git("add", "-A")
+                self.git("commit", "-q", "--amend", "--no-edit")
+                self.stacked()
+                self.git("switch", "-q", "fix/b")
+                self.git("reset", "-q", "--hard", "HEAD~1")
+                (self.fork / "x.c").write_text(self.source("old", "B"))
+                self.git("commit", "-qa", "-C", "fix/c~1", env={**self.env, "GIT_COMMITTER_DATE": "2030-01-01T00:00:00Z"})
+                self.git("switch", "-q", "develop")
+                self.git("reflog", "expire", "--expire=all", "--all")
+                self.assertIn("have different versions of the same commit", self.ok("status"))
+
+    def test_the_mode_of_a_file_is_work_too(self) -> None:
+        self.older_in_develop()
+        (self.fork / "app.txt").chmod(0o755)
+        self.git("commit", "-qam", "work on develop")
+        self.assertIn("in no patch branch and not on integration: app.txt", self.ok("status"))
+        self.commit({"app.txt": "\0 binary"}, "more work on develop")
+        (self.fork / "app.txt").chmod(0o644)
+        self.git("commit", "-qa", "--amend", "--no-edit")
+        self.assertIn("in no patch branch and not on integration: app.txt", self.ok("status"))
+
+    def test_the_end_of_a_line_is_work_too(self) -> None:
+        self.older_in_develop()
+        (self.fork / "app.txt").write_bytes((self.fork / "app.txt").read_bytes().replace(b"\n", b"\r\n"))
+        self.git("commit", "-qam", "work on develop")
+        self.assertIn("in no patch branch and not on integration: app.txt", self.ok("status"))
+
+    def test_own_work_beside_a_second_copy_is_not_taken_out(self) -> None:
+        self.upstream({"x.c": self.source("new")})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        for _ in range(2):
+            self.git("cherry-pick", "fix/b")
+        self.commit({"x.c": (self.fork / "x.c").read_text() + "int mine(void)\n{\n\treturn 42;\n}\n"}, "work on develop")
+        output = self.ok("status")
+        self.assertIn("the code of a commit twice", output)
+        self.assertNotIn("git restore", output)
+
+    def test_a_short_line_that_a_patch_has_too_is_other_work(self) -> None:
+        pad = "int pad;\n" * 9
+        self.upstream({"p.c": f"top();\n{pad}end();\n"})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.patch("fix/line", {"p.c": f"top();\ncheck();\n{pad}end();\n"})
+        self.git("cherry-pick", "fix/line")
+        self.commit({"p.c": f"top();\ncheck();\n{pad}check();\nend();\n"}, "work on develop")
+        output = self.ok("status")
+        self.assertIn("in no patch branch and not on integration: p.c", output)
+        self.assertNotIn("git restore", output)
+
+    def test_an_older_version_that_merges_well_is_no_problem(self) -> None:
+        self.patch("fix/c", {"c.txt": "c\n"}, start="fix/b")
+        self.git("switch", "-q", "fix/b")
+        (self.fork / "more.txt").write_text("improved\n")
+        self.git("add", "more.txt")
+        self.git("commit", "-q", "--amend", "--no-edit", env={**self.env, "GIT_COMMITTER_DATE": "2030-01-01T00:00:00Z"})
+        self.git("switch", "-q", "develop")
+        self.assertNotIn("LEFT OUT", self.tool("build")[1])
+        self.assertEqual(self.show("candidate:x.c").count("#elif B"), 1)
+        self.assertNotIn("older version", self.ok("status"))
+
+    def test_taking_out_a_copy_keeps_the_mode(self) -> None:
+        self.upstream({"x.c": self.source("new")})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        for _ in range(2):
+            self.git("cherry-pick", "fix/b")
+        (self.fork / "x.c").chmod(0o755)
+        self.git("commit", "-qam", "work on develop")
+        output = self.ok("status")
+        self.assertIn("the code of a commit twice", output)
+        self.assertNotIn("git restore", output)
+
+    def test_the_lower_patch_is_the_older_one(self) -> None:
+        """Only the upper one was rebased. The lower one must not get the change of the upper one."""
+        self.stacked()
+        self.git("rebase", "-q", "upstream-mirror", "fix/c")
+        self.git("switch", "-q", "develop")
+        for _ in range(3):
+            steps = re.findall(r"^  \d+\. (.+)$", self.ok("status").partition("To put it right:")[2], re.MULTILINE)
+            for step in steps:
+                subprocess.run(["bash", "-ec", step], cwd=self.fork, env=self.env, check=True, capture_output=True)
+        self.assertNotIn("warning:", self.ok("status"))
+        self.assertEqual(self.git("log", "--format=%s", "upstream-mirror..fix/b"), "patch fix/b")
+        self.assertEqual(self.git("log", "--format=%s", "fix/b..fix/c"), "patch fix/c")
+
+    def test_develop_may_have_an_older_version_of_a_patch(self) -> None:
+        self.upstream({"x.c": self.source("new")})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        for _ in range(3):
+            self.git("cherry-pick", "fix/b")
+        self.git("switch", "-q", "fix/b")
+        self.commit({"app.txt": "improved\n"}, "more")
+        self.git("reset", "-q", "--soft", "HEAD~1")
+        self.git("commit", "-q", "--amend", "--no-edit")
+        self.git("rebase", "-q", "upstream-mirror", "fix/b")
+        self.git("switch", "-q", "develop")
+        self.git("rebase", "-q", "--force-rebase", "integration")
+        for _ in range(4):
+            for step in re.findall(r"^  \d+\. (.+)$", self.ok("status").partition("To put it right:")[2], re.MULTILINE):
+                self.assertNotIn("git switch fix/b", step)
+                subprocess.run(["bash", "-ec", step], cwd=self.fork, env=self.env, check=True, capture_output=True)
+        self.assertEqual(self.show("fix/b:app.txt"), "improved")
+        self.assertNotIn("warning:", self.ok("status"))
+
+    def older_in_develop(self) -> None:
+        """develop has a patch as it was before somebody added app.txt to it and rebased it."""
+        self.upstream({"x.c": self.source("new"), "notes.txt": "one\nimproved\ntwo\n", "logo.bin": "\0one"})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        for _ in range(3):
+            self.git("cherry-pick", "fix/b")
+        self.git("switch", "-q", "fix/b")
+        self.commit({"app.txt": "improved\n"}, "more")
+        self.git("reset", "-q", "--soft", "HEAD~1")
+        self.git("commit", "-q", "--amend", "--no-edit")
+        self.git("rebase", "-q", "upstream-mirror", "fix/b")
+        self.git("switch", "-q", "develop")
+        self.git("rebase", "-q", "--force-rebase", "integration")
+        step = re.findall(r"^  \d+\. (.+)$", self.ok("status").partition("To put it right:")[2], re.MULTILINE)[0]
+        subprocess.run(["bash", "-ec", step], cwd=self.fork, env=self.env, check=True, capture_output=True)
+        self.assertNotIn("warning:", self.ok("status"))
+
+    def test_an_equal_line_in_another_file_is_other_work(self) -> None:
+        self.older_in_develop()
+        self.commit({"notes.txt": "one\ntwo\n"}, "work on develop")
+        self.assertIn("in no patch branch and not on integration: notes.txt", self.ok("status"))
+
+    def test_a_file_without_lines_is_other_work(self) -> None:
+        self.older_in_develop()
+        self.commit({"logo.bin": "\0two"}, "work on develop")
+        self.assertIn("in no patch branch and not on integration: logo.bin", self.ok("status"))
+
+    def test_the_same_check_in_two_functions_is_no_second_copy(self) -> None:
+        """One patch came in twice without harm. Another one adds the same lines somewhere else, and nobody may be told to delete them."""
+        def code(first: str = "", second: str = "") -> str:
+            return f"int a(char *p)\n{{\n{first}\treturn 1;\n}}\n" + "int pad;\n" * 9 + f"int b(char *p)\n{{\n{second}\treturn 2;\n}}\n"
+        check = "\tif (!p)\n\t\treturn -EINVAL;\n"
+        self.upstream({"p.c": code()})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.patch("fix/first", {"p.c": code(first=check)})
+        self.patch("fix/second", {"p.c": code(second=check)})
+        self.git("cherry-pick", "fix/first")
+        self.commit({"own.txt": "x\n"}, "between")
+        self.git("merge", "-q", "--no-edit", "fix/first")
+        self.git("cherry-pick", "fix/second")
+        self.assertNotIn("twice", self.ok("status"))
+
+    def test_a_line_that_only_the_older_version_has(self) -> None:
+        """It is in develop once, so it is not one of the two places to compare."""
+        pad = "int pad;\n" * 9
+        self.upstream({"p.c": pad})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.commit({"p.c": "only_first();\nshared_one();\nshared_two();\n" + pad}, "both")
+        (self.fork / "p.c").write_text((self.fork / "p.c").read_text() + "shared_one();\nshared_two();\n")
+        self.git("commit", "-qa", "-C", "HEAD")
+        output = self.ok("status")
+        self.assertNotIn("Traceback", output)
+        self.assertIn("in p.c, lines 2 and 13", output)
+
+    def test_the_improved_version_is_never_the_older_one(self) -> None:
+        """It starts from newer code of upstream. Moving it onto the older one would be the wrong way round."""
+        self.patch("fix/c", {"c.txt": "c\n"}, start="fix/b")
+        self.upstream({"other.txt": "x\n"})
+        self.ok("sync")
+        self.git("switch", "-q", "fix/b")
+        (self.fork / "more.txt").write_text("improved\n")
+        self.git("add", "more.txt")
+        self.git("commit", "-q", "--amend", "--no-edit")
+        self.git("rebase", "-q", "upstream-mirror")
+        self.git("switch", "-q", "develop")
+        self.assertNotIn("LEFT OUT", self.tool("build")[1])
+
+    def test_a_patch_branch_that_has_its_code_twice(self) -> None:
+        """Then a build has it twice too, and nothing differs from develop."""
+        old = self.git("rev-parse", "fix/b")
+        self.upstream({"x.c": self.source("new")})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.git("rebase", "-q", "upstream-mirror", "fix/b")
+        self.git("cherry-pick", old)
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--no-edit", "fix/b")
+        self.assertEqual(self.show("develop:x.c").count("#elif B"), 2)
+        self.assertIn("develop has the code of a commit twice", self.ok("status"))
+
+    def test_a_change_that_still_fits_somewhere_is_not_there_for_sure(self) -> None:
+        """Otherwise a patch would be called landed, and its branch deleted."""
+        above, below = "".join(f"a{n}\n" for n in range(5)), "".join(f"b{n}\n" for n in range(5))
+        self.upstream({"p.c": above + below})
+        self.ok("sync")
+        self.patch("fix/p", {"p.c": f"{above}check();\n{below}"})
+        self.upstream({"p.c": f"{above}check();\n{below}{above}{below}"})
+        self.ok("sync")
+        self.assertNotRegex(self.tool("check")[1], r"fix/p.*landed")
+
+    def test_two_copies_that_no_command_can_tell_apart(self) -> None:
+        """The branch is gone, and both copies were changed. Moving one into a patch would be wrong, so a person has to look."""
+        self.upstream({"x.c": self.source("new")})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        for _ in range(2):
+            self.git("cherry-pick", "fix/b")
+        self.git("branch", "-D", "fix/b")
+        text = (self.fork / "x.c").read_text().replace("B_flush();", "B_one();", 1)
+        self.commit({"x.c": text[::-1].replace(";)(hsulf_B", ";)(owt_B", 1)[::-1]}, "change both")
+        output = self.ok("status")
+        self.assertIn("develop has the code of a commit twice", output)
+        self.assertRegex(output, r"x\.c, lines \d+ and \d+")
+        self.assertNotIn("git apply", output)
+
+    def test_the_names_of_patches_that_share_a_commit_do_not_matter(self) -> None:
+        wanted = self.stacked("fix/a-second")
+        self.git("cherry-pick", "upstream-mirror..fix/a-second")
+        self.assertNotIn("warning:", self.ok("status"))
+        self.ok("build")
+        self.assertEqual(self.show("candidate:x.c") + "\n", wanted)
+
+    def test_own_lines_like_those_of_a_patch_are_stray_work(self) -> None:
+        """A few lines in common are no second copy, and must not be deleted."""
+        self.git("cherry-pick", "fix/b")
+        self.commit({"x.c": self.source("old", "B") + "int more(void)\n{\n\treturn 1;\n}\n"}, "my own")
+        output = self.ok("status")
+        self.assertIn("develop has changes that are in no patch branch", output)
+        self.assertNotIn("twice", output)
+
     def test_status_says_how_to_merge_what_upstream_took(self) -> None:
         self.git("cherry-pick", "fix/b")
         self.upstream({"x.c": self.source("old", "B")}, "the same, squashed")
@@ -1558,6 +1968,28 @@ class RepairTest(PatchCase):
                 (self.fork / "app.txt").write_text("a and b\n")
                 self.git("add", "app.txt")
                 self.git(command[0], "--abort")
+
+    def test_a_renewal_that_conflicts_with_upstream(self) -> None:
+        self.patch("fix/a", {"app.txt": "of the patch\n"})
+        self.git("switch", "-q", "integration")
+        self.git("merge", "-q", "--no-edit", "fix/a")
+        self.upstream({"app.txt": "of upstream\n"})
+        self.git("switch", "-q", "develop")
+        self.tool("sync")  # Stops at the conflict, and has moved the mirror.
+        output = self.ok("status")
+        self.assertIn("fix/a is in integration too", output)
+        self.assertIn("If a step stops with CONFLICT", output)
+        for step in re.findall(r"^  \d+\. (.+)$", output, re.MULTILINE):
+            done = subprocess.run(["bash", "-ec", step], cwd=self.fork, env=self.env, check=False, capture_output=True, text=True)
+            if "git rebase" in step:
+                self.assertIn("CONFLICT", done.stdout)
+                (self.fork / "app.txt").write_text("of both\n")
+                self.git("add", "app.txt")
+                for script in (re.findall(r"'(GIT_EDITOR=true git rebase[^']*)'", output)[0], step):
+                    subprocess.run(["bash", "-ec", script], cwd=self.fork, env=self.env, check=True, capture_output=True)
+            else:
+                self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.show("fix/a:app.txt"), "of both")
 
     def test_a_stopped_merge_of_upstream_is_dropped(self) -> None:
         """Finished by hand, it would mix the text of upstream into files that sync protects."""

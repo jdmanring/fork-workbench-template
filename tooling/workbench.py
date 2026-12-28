@@ -29,6 +29,7 @@ if __name__ == "__main__" and not sys.flags.safe_path:
     del sys.path[0]
 
 import argparse
+import collections
 import contextlib
 import fnmatch
 import functools
@@ -257,11 +258,9 @@ class Git:
         command = ["git"]
         if quiet_hooks:
             command += ["-c", f"core.hooksPath={os.devnull}"]
-        result = subprocess.run(
-            [*command, *args], check=False, cwd=self.root, capture_output=True, text=True,
-            encoding="utf-8", errors="surrogateescape",
-            env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"},
-        )
+        done = subprocess.run([*command, *args], check=False, cwd=self.root, capture_output=True, env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"})
+        # Not with text=True, which turns each CRLF into LF, so that a change of line ends alone would look like none.
+        result = subprocess.CompletedProcess(done.args, done.returncode, *(part.decode("utf-8", "surrogateescape") for part in (done.stdout, done.stderr)))
         if check and result.returncode != 0:
             detail = (result.stderr or result.stdout).strip()
             raise WorkbenchError(f"git {' '.join(args)} failed ({result.returncode}):\n{detail}")
@@ -339,6 +338,15 @@ class Git:
             self.raw("update-index", "-z", "--index-info", given=b"".join(rows), index=index)
             return self.raw("write-tree", index=index).decode().strip()
 
+    def counted(self, before: str, after: str, path: str) -> collections.Counter[str]:
+        """How often a change adds and removes each line of a file, with the sign. Empty for a binary file."""
+        rows = self.out("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0", before, after, "--", path)
+        return collections.Counter(row for row in rows.partition("\n@@")[2].split("\n") if row[:1] in ("+", "-"))
+
+    def mode(self, commit: str, path: str) -> str:
+        """Whether a file is executable, a link or a submodule, which no line shows. Empty for a file that is not there."""
+        return self.out("ls-tree", commit, "--", path).partition(" ")[0]
+
     def hunks(self, before: str, after: str, path: str) -> list[tuple[int, int, int, int]]:
         """What differs, as line numbers from 0: start and end in one file, start and end in the other."""
         found = []
@@ -363,8 +371,10 @@ class Git:
         and if the lines that it adds are there. A change that only removes lines passes the first test when it is missing."""
         content = self.out("rev-parse", f"{target}^{{tree}}")
         tree, conflicts = self.carry(before, after, target)
-        if conflicts or tree == content:
-            return not conflicts
+        if tree == content and not conflicts:
+            return True
+        if conflicts:
+            return self.applies(after, before, target) and not self.applies(before, after, target)
         without, conflicts = self.carry(after, before, target)
         if conflicts or without == content or self.carry(before, after, without) != (content, []):
             return False
@@ -378,6 +388,18 @@ class Git:
                 if now.count(block) < new.count(block):
                     return False
         return blocks > 0
+
+    def applies(self, before: str, after: str, target: str) -> bool:
+        """Whether the change between two commits fits a third as a patch: with the lines around it, and nothing merged."""
+        change = self.raw("diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-renames", before, after)
+        with tempfile.TemporaryDirectory() as folder:
+            index = str(Path(folder) / "index")
+            self.raw("read-tree", target, index=index)
+            try:
+                self.raw("apply", "--cached", "--check", "--whitespace=nowarn", index=index, given=change)
+            except WorkbenchError:
+                return False
+        return True
 
     def unmerged(self) -> list[str]:
         return self.paths("diff", "--name-only", "--diff-filter=U", "-z")
@@ -476,6 +498,15 @@ def draft_problems(text: str, sections: Sequence[str]) -> list[str]:
 BUILT_REF = "refs/workbench/candidate"  # What the last build made, to notice commits added by hand.
 STATUS_BEGIN = "<!-- workbench check: begin, generated -->"
 STATUS_END = "<!-- workbench check: end -->"
+
+
+@dataclass(frozen=True)
+class Outdated:
+    """A patch that has an older version of commits of another one."""
+    other: str
+    step: str
+    stops: bool  # With a conflict.
+    compare: str  # The command that shows both versions, if the older one has something that the newer one lacks.
 
 
 class Workbench:
@@ -950,7 +981,7 @@ class Workbench:
             return file.read_text(encoding="utf-8", errors="replace")
         develop = self.find(self.config.branches.develop)
         stored = self.git.run("show", f"{develop}:{path}", check=False) if develop else None
-        return stored.stdout if stored and stored.returncode == 0 else None
+        return stored.stdout.replace("\r\n", "\n") if stored and stored.returncode == 0 else None
 
     def inspect(self, branch: str, commit: str, upstream: str) -> Patch:
         git, settings = self.git, self.config.patches
@@ -974,7 +1005,8 @@ class Workbench:
         # A squashed or rebased pull request leaves other hashes behind, so compare content.
         present = [line.startswith("-") for line in git.lines("cherry", upstream, commit)]
         taken = bool(present) and all(present)
-        if not patch.conflicts and (tree == git.out("rev-parse", f"{upstream}^{{tree}}") or git.holds(base[0], commit, upstream)):
+        if (not patch.conflicts and tree == git.out("rev-parse", f"{upstream}^{{tree}}")) or git.holds(base[0], commit, upstream):
+            patch.conflicts = []
             patch.state, patch.landed_note = "landed", "upstream has it; the branch can go"
             return patch
         if patch.conflicts and taken:
@@ -1045,6 +1077,75 @@ class Workbench:
         # 'git rebase' does not find a branch that only origin has, and 'git switch' makes a local one.
         switch = "" if self.git.branch(name) else f"git switch {shlex.quote(name)} && "
         return f"{switch}git rebase --force-rebase {self.config.branches.mirror} {shlex.quote(name)}"
+
+    def alike(self, one: str, other: str) -> bool:
+        """Whether two commits change something in the same way. Two halves of a split commit have the same author, date and subject, and do not."""
+        def changes(sha: str, path: str) -> collections.Counter[str]:
+            return collections.Counter({row: many for row, many in self.git.counted(f"{sha}^", sha, path).items() if len(row.strip()) > 4})
+
+        paths = [set(self.git.paths("diff", "--no-renames", "--name-only", "-z", f"{sha}^", sha)) for sha in (one, other)]
+        return one == other or any(changes(one, path) & changes(other, path) for path in paths[0] & paths[1])
+
+    def superseded(self, start: str, old: str, commit: str, other: str, newer: str) -> bool:
+        """Whether nothing is lost if a patch swaps its version of some commits for the one in another branch."""
+        git = self.git
+        # The other branch was here itself before somebody amended or rebased it.
+        ref = f"refs/heads/{other}" if git.branch(other) else f"refs/remotes/{self.config.origin_remote}/{other}"
+        before = git.run("merge-base", "--fork-point", ref, commit, check=False).stdout.strip()
+        if before and git.is_ancestor(old, before):
+            return True
+        for path in git.paths("diff", "--no-renames", "--name-only", "-z", start, old):
+            mine, theirs = (git.run("show", f"{sha}:{path}", check=False).stdout.split("\n") for sha in (old, newer))
+            rows = git.counted(start, old, path)
+            modes = [git.mode(sha, path) for sha in (start, old, newer)]
+            if modes[1] not in (modes[0], modes[2]) or (not rows and mine != theirs) or any(
+                    row[1:].strip() and (row[1:] not in theirs if row[0] == "+" else theirs.count(row[1:]) > mine.count(row[1:])) for row in rows):
+                return False
+        return True
+
+    def outdated(self, patches: dict[str, str]) -> dict[str, Outdated]:
+        """Patches that build on an older version of another one, and only where a merge of both goes wrong without a conflict.
+
+        For each, what puts it on the newer version."""
+        git, mirror = self.git, self.find(self.config.branches.mirror) or self.config.upstream_ref
+        integration = self.find(self.config.branches.integration)
+        beyond = ("--not", mirror, *([ref] if (ref := git.commit(self.config.upstream_ref)) else []))
+        own = {name: [row.split(" ", 1) for row in git.lines("log", "--no-merges", "--reverse", "--format=%H %at %ae %s", commit, *beyond)]
+               for name, commit in patches.items()}
+        shas = {name: {key: sha for sha, key in rows} for name, rows in own.items()}
+        found: dict[str, Outdated] = {}
+        for name, commit in patches.items():
+            for other, newer in patches.items():
+                shared = [sha for sha, _ in itertools.takewhile(lambda row, known=shas[other]: row[1] in known and self.alike(row[0], known[row[1]]), own[name])]
+                if other == name or other in found or not shared or git.is_ancestor(shared[-1], newer):
+                    continue
+                # The older version starts from older code of upstream, or was committed earlier.
+                start, start_of_newer = git.out("merge-base", mirror, commit), git.out("merge-base", mirror, newer)
+                if start == start_of_newer:
+                    last = dict(own[name])[shared[-1]]
+                    mine, *theirs = (int(git.out("log", "-1", "--format=%ct", sha)) for sha in (shared[-1], *(sha for sha, key in own[other] if key == last)))
+                    if mine >= max(theirs):
+                        continue
+                elif not git.is_ancestor(start, start_of_newer):
+                    continue
+                base = newer  # As in a build: on top of integration, if that works.
+                if integration:
+                    tree, conflicts = git.merge_tree(integration, newer)
+                    base = newer if conflicts else git.commit_tree(tree, integration, newer)
+                merged, conflicts = git.merge_tree(base, commit)
+                right, more = git.carry(shared[-1], commit, base)
+                if conflicts or merged == right or (more and name in found):
+                    continue
+                switch = "" if git.branch(name) else f"git switch {shlex.quote(name)} && "
+                old = [git.short(sha) for sha in (shared[0], shared[-1])]
+                new = [git.short(shas[other][dict(own[name])[sha]]) for sha in (shared[0], shared[-1])]
+                step = f"{switch}git rebase --onto {new[1]} {old[1]} {shlex.quote(name)}" + ("  # stops with CONFLICT" if more else "")
+                compare = "" if self.superseded(f"{shared[0]}^", shared[-1], commit, other, newer) else (
+                    f"git --no-pager range-diff --creation-factor=999 {old[0]}^..{old[1]} {new[0]}^..{new[1]}")
+                found[name] = Outdated(other, step, bool(more), compare)
+                if not more:
+                    break
+        return found
 
     def in_develop(self, commit: str) -> str:
         develop = self.find(self.config.branches.develop)
@@ -1155,7 +1256,15 @@ class Workbench:
         conflicting = False
         staged.start(base)
         try:
-            for name, commit in self.patch_branches().items():
+            patches = self.patch_branches()
+            outdated = self.outdated(patches)
+            for name, commit in patches.items():
+                if name in outdated:
+                    left_out.append(name)
+                    reason = outdated[name]
+                    say(f"  LEFT OUT: {name}, it has another version of a commit of {reason.other}. 'status' shows both" if reason.compare else
+                        f"  LEFT OUT: {name}, it builds on an older version of {reason.other}. Renew it: {reason.step}")
+                    continue
                 if self.taken_back(base, commit):
                     left_out.append(name)
                     say(f"  LEFT OUT: {name}, {b.integration} merged it and took it out again. Renew it: {self.renewal(name)}")
@@ -1421,6 +1530,9 @@ class Repairs:
     The steps are worked out for the repository as it is now, so only one repair is shown at a time.
     What a branch holds is decided by content: Git's history does not say it after a cherry-pick or a revert."""
 
+    REBASE = ("If a step stops with CONFLICT, edit the files so that both changes are in, 'git add' them, run "
+              "'GIT_EDITOR=true git rebase --continue', and do the same step again.")
+
     def __init__(self, bench: Workbench) -> None:
         self.bench, self.git, self.config, self.b = bench, bench.git, bench.config, bench.config.branches
         # Local copies, as in a fresh clone the steps would name branches that only origin has.
@@ -1439,7 +1551,7 @@ class Repairs:
         if self.mirror is None or self.integration is None or self.develop is None:
             return
         for check in (self.unfinished, self.uncommitted, self.behind, self.on_mirror, self.merged_by_hand, self.waiting_revert, self.waiting_conflict,
-                      self.twice, self.unchecked, self.moved, self.in_integration, self.taken_back, self.only_released, self.strays):
+                      self.twice, self.unchecked, self.moved, self.outdated, self.in_integration, self.taken_back, self.only_released, self.strays):
             problem = check()
             if problem and problem.steps:
                 if check not in (self.unfinished, self.uncommitted) and self.edited():
@@ -1617,7 +1729,7 @@ class Repairs:
             merge = f"git merge --no-edit {self.b.integration}"
             where = f"{self.git.out('log', '-1', '--format=%h %s', sha)}, in {some(self.changes(sha))}"
             text = (f"{self.b.develop} {f'would get, with a plain merge of {self.b.integration},' if waiting else 'has'} the code of a commit twice: "
-                    f"{where}. Git does this when upstream took the change too, or when it was both picked and merged, "
+                    f"{where}. Git does this when a change comes in a second time, by a merge or another cherry-pick, "
                     "and the code beside it has changed.")
             left, unclear = git.carry(sha, f"{sha}^", develop)
             result, conflicts = git.merge_tree(git.commit_tree(left, develop), integration)
@@ -1649,8 +1761,13 @@ class Repairs:
 
     def versions(self, *revisions: str) -> dict[str, str]:
         """Commits by what a rebase, a cherry-pick and an amendment keep: author, date and subject. The newest one wins."""
-        rows = self.git.lines("log", "--no-merges", "--reverse", "--format=%H %at %ae %s", *revisions, "--not", self.mirror or "", self.upstream)
-        return {row.partition(" ")[2]: row.partition(" ")[0] for row in rows}
+        found: dict[str, str] = {}
+        for row in self.git.lines("log", "--no-merges", "--reverse", "--format=%H %at %ae %s", *revisions, "--not", self.mirror or "", self.upstream):
+            sha, _, key = row.partition(" ")
+            # But the same change once more, on top of itself, only shows how it was doubled.
+            if not ((old := found.get(key)) and self.rows(old) == self.rows(sha) and self.git.holds(f"{old}^", old, f"{sha}^")):
+                found[key] = sha
+        return found
 
     def changes(self, commit: str) -> list[str]:
         return self.git.paths("diff", "--no-renames", "--name-only", "-z", f"{commit}^", commit)
@@ -1726,6 +1843,23 @@ class Repairs:
             )
         return None
 
+    def outdated(self) -> Problem | None:
+        """Together with the newer version of the other patch, Git would merge the code that both have twice."""
+        for name, old in self.bench.outdated(self.patches).items():
+            steps = [old.step, "in each of these files, keep what both sides want, then 'git add' them and 'GIT_EDITOR=true git rebase --continue'",
+                     f"git switch {self.b.develop}"] if old.stops else [f"{old.step} && git switch {self.b.develop}"]
+            text = f"{name} builds on an older version of {old.other}."
+            if old.compare:
+                text = f"{name} and {old.other} have different versions of the same commit, and the last command drops the one in {name}."
+                steps = [f"{old.compare}  # '-' is only in {name}, '+' only in {old.other}",
+                         f"if {old.other} needs something of what only {name} has, put it there and commit it", *steps]
+            return Problem(
+                f"{text} A build with both would merge code of that commit a second time, and leaves {name} out.",
+                steps,
+                f"If {name} is on GitHub too, it needs 'git push --force-with-lease' afterwards.",
+            )
+        return None
+
     def in_integration(self) -> Problem | None:
         """Whoever merges develop into integration takes every patch along, and gets no error from Git."""
         git, rest = self.git, self.integration or ""
@@ -1761,7 +1895,7 @@ class Repairs:
             *([" && ".join(renew)] if renew else []),
             # 'ours' keeps the patches in develop, which the revert would otherwise take out there too.
             f"git switch {self.b.develop} && git merge --no-edit -s ours {self.b.integration}",
-        ])
+        ], self.REBASE if renew else "")
 
     def taken_back(self) -> Problem | None:
         names = [name for name, commit in self.patches.items() if self.bench.taken_back(self.integration or "", commit)]
@@ -1770,6 +1904,7 @@ class Repairs:
         return Problem(
             f"{self.b.integration} merged {', '.join(names)} and took it out again. Git takes it for merged, so a build leaves it out.",
             [" && ".join([*(self.bench.renewal(name) for name in names), f"git switch {self.b.develop}"])],
+            self.REBASE,
         )
 
     def only_released(self) -> Problem | None:
@@ -1806,6 +1941,62 @@ class Repairs:
             "and go on with the next step.",
         )
 
+    def second_copy(self, built: str, current: str, path: str, sha: str) -> bool:
+        """Whether all that is astray in a file are whole blocks that this commit added: too much of a coincidence for other work."""
+        def added(before: str, after: str) -> list[list[str] | None]:
+            lines = self.git.out("show", f"{after}:{path}").split("\n")
+            return [None if start < end else sorted(lines[first:last]) for start, end, first, last in self.git.hunks(before, after, path)]
+
+        if self.git.run("cat-file", "-e", f"{current}:{path}", check=False).returncode or self.git.run("cat-file", "-e", f"{sha}:{path}", check=False).returncode:
+            return False
+        extra, whole = added(built, current), added(f"{sha}^", sha)
+        return bool(extra) and self.git.mode(built, path) == self.git.mode(current, path) and all(
+            block and sum(bool(line.strip()) for line in block) > 2
+            and any(one and sorted(one * (len(block) // len(one))) == block for one in whole) for block in extra)
+
+    def only_older(self, built: str, current: str, path: str, ahead: collections.Counter[str] | None) -> bool:
+        """Whether a file only lacks what a patch has got since develop took it. That is no work of develop, and must not be taken out of the patch."""
+        return (ahead is not None and bool(missing := self.git.counted(current, built, path)) and missing <= ahead
+                and self.git.mode(current, path) == self.git.mode(built, path))
+
+    def repeated(self) -> Problem | None:
+        """The same commit came in more than once, and develop has its lines more often than all changes together add them.
+        Then no command is safe to give."""
+        git, seen = self.git, collections.defaultdict[str, list[str]](list)
+        start = git.out("merge-base", self.develop or "", self.upstream)
+        for row in git.lines("log", "--no-merges", "--format=%H %at %ae %s", self.develop or "", "--not", self.mirror or "", self.upstream):
+            seen[row.partition(" ")[2]].append(row.partition(" ")[0])
+
+        def lines(where: str, path: str) -> list[str]:
+            return git.run("show", f"{where}:{path}", check=False).stdout.split("\n")
+
+        def wanted(path: str) -> collections.Counter[str]:
+            """How often each line may be there: as in upstream, and once more for each different change that adds it."""
+            found = collections.Counter(lines(start, path))
+            for commits in seen.values():
+                found.update({row[1:]: many for row, many in self.git.counted(f"{commits[0]}^", commits[0], path).items() if row[0] == "+"})
+            return found
+
+        for sha in (commits[-1] for commits in seen.values() if len(commits) > 1):
+            for path in self.changes(sha):
+                own, now, expected = lines(sha, path), lines(self.develop or "", path), None
+                for _, _, first, last in git.hunks(f"{sha}^", sha, path):
+                    unique = [line for line in own[first:last] if len(line.strip()) > 3 and own.count(line) == 1]
+                    if sum(now.count(line) > 1 for line in unique) * 2 < max(1, len(unique)):
+                        continue
+                    expected = expected or wanted(path)  # Reads each commit, so only if there is a reason.
+                    double = [line for line in unique if now.count(line) > max(1, expected[line])]
+                    if len(double) * 2 < max(1, len(unique)):
+                        continue
+                    one, two = [number for number, line in enumerate(now, 1) if line == double[0]][:2]
+                    return Problem(
+                        f"{self.b.develop} has the code of a commit twice: {git.out('log', '-1', '--format=%h %s', sha)}, in {path}, lines {one} and {two}. "
+                        "It came in more than once.",
+                        [f"git switch {self.b.develop}", f"in {path}, compare the code around the two lines, and delete the copy that is not wanted",
+                         f"git commit -am 'Remove the second copy of {git.short(sha)}'"],
+                    )
+        return None
+
     def strays(self) -> Problem | None:
         """Compare develop with integration plus the patches that it has taken, without a checkout."""
         git, integration, develop = self.git, self.integration or "", self.develop or ""
@@ -1827,7 +2018,7 @@ class Repairs:
                 return sha
             # The patch or develop has changed since then. Lines in common alone can also come from the same work done twice.
             version = in_develop.get(git.out("log", "-1", "--format=%at %ae %s", sha))
-            if version and not self.rows(version).isdisjoint(self.rows(sha)) and self.has_part_of(version):
+            if version and not self.rows(version).isdisjoint(self.rows(sha)) and (self.has_part_of(version) or self.has_part_of(sha)):
                 return version
             # Taken according to the history, but it does not apply: the content was settled by hand.
             settled = conflicts and (git.is_ancestor(sha, develop) or f"- {sha}" in self.cherry(self.patches[name]))
@@ -1838,25 +2029,46 @@ class Repairs:
         with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:  # Read-only, so safe side by side.
             has = list(pool.map(lambda pair: took(*pair), commits))
         taken: dict[str, str] = {}
+        done: set[str] = set()  # Patches that build on one another share commits.
+        ahead: dict[str, collections.Counter[str]] = {}  # By file, the lines that a patch has got since develop took it.
         for (name, mine), sha in zip(commits, has, strict=True):
             if sha is None:
                 continue
             taken[name] = self.patches[name]
-            if self.has(built, sha):
+            if mine in done or self.has(built, sha):
                 continue
+            done.add(mine)
             tree, conflicts = git.carry(f"{sha}^", sha, built)
             if conflicts and sha != mine:  # The conflict in develop can have been with stray work, which built does not have.
                 other, still = git.carry(f"{mine}^", mine, built)
-                tree, conflicts = (tree, conflicts) if still else (other, still)
+                if not still:
+                    tree, conflicts = other, still
+                    for path in self.changes(mine):
+                        more = self.git.counted(f"{mine}^", mine, path) - self.git.counted(f"{sha}^", sha, path)
+                        ahead[path] = ahead.get(path, collections.Counter()) + more
             # Somebody has settled a conflict by hand in develop, so there any content can be right. 'build' says how to go on.
             built = git.commit_tree(git.settle(tree, conflicts, current) if conflicts else tree)
         # A build keeps the fork's own files as integration has them, also where a patch changes one.
         paths = git.paths("diff", "--no-renames", "--name-only", "-z", built, current)
         waiting = git.paths("diff", "--no-renames", "--name-only", "-z", integration, current)
         own = self.fork_only([*paths, *waiting])
-        strays = sorted({path for path in paths if path not in own} | (own & set(waiting)))
+        strays = sorted({path for path in paths if path not in own and not self.only_older(built, current, path, ahead.get(path))} | (own & set(waiting)))
         if not strays:
-            return None
+            return self.repeated()
+        # Only of a patch: the commit that brought work of its own has added these lines too.
+        for sha in dict.fromkeys(mine for (_, mine), sha in zip(commits, has, strict=True) if sha):
+            if copies := [path for path in self.changes(sha) if path in strays and self.second_copy(built, current, path, sha)]:
+                files, merge = shlex.join(copies), f"git merge --no-edit {self.b.integration}"
+                waits = "" if git.is_ancestor(integration, develop) else f" && {merge}"
+                step = (f"git switch {self.b.develop}{waits} && git restore --source={git.short(built)} --staged --worktree -- {files} "
+                        f"&& git commit -m 'Remove the second copy of {git.short(sha)}' -- {files}")
+                return Problem(
+                    f"{self.b.develop} has the code of a commit twice: {git.out('log', '-1', '--format=%h %s', sha)}, in {some(copies)}. "
+                    "Git does this when a change comes in a second time, by a merge or another cherry-pick, and the code beside it has changed.",
+                    [step],
+                )
+        if problem := self.repeated():
+            return problem
         steps, by_hand = self.steps_for_strays(built, current, strays, taken)
         return Problem(
             f"{self.b.develop} has changes that are in no patch branch and not on {self.b.integration}: {some(strays)}. "
