@@ -2645,6 +2645,29 @@ class TakenBackTest(PatchCase):
         self.assertFalse((self.fork / "pwned").exists())
         self.assertNotEqual(self.sha(name), old)
 
+    def test_a_file_name_cannot_run_a_command_through_a_printed_one(self) -> None:
+        """Upstream chooses the names of its files."""
+        name = "a$(touch pwned);touch pwned;'.txt"
+        self.upstream({name: "1\n"})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.commit({name: "1\nstray\n"}, "stray")
+        self.settle()
+        self.assertFalse((self.fork / "pwned").exists())
+        self.assertEqual(self.show(f"fix/found:{name}"), "1\nstray")
+
+    def test_a_printed_command_takes_a_file_name_for_no_pattern(self) -> None:
+        """Git reads [id].txt as a pattern too, which i.txt matches."""
+        self.upstream({"[id].txt": "1\n", "i.txt": "1\n"})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.patch("fix/i", {"i.txt": "1\npatched\n"})
+        self.git("cherry-pick", "fix/i")
+        self.commit({"[id].txt": "1\nstray\n", "i.txt": "1\npatched, and more\n"}, "stray")
+        self.settle()
+        self.assertEqual((self.show("fix/found:[id].txt"), self.show("fix/found:i.txt")), ("1\nstray", "1"))
+        self.assertEqual(self.show("fix/i:i.txt"), "1\npatched, and more")
+
     def test_a_patch_that_develop_merged_and_reverted_is_not_in_develop(self) -> None:
         self.patch("fix/merged", {"merged.txt": "x\n"})
         self.git("merge", "-q", "--no-edit", "--no-ff", "fix/merged")

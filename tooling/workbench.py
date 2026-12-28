@@ -114,6 +114,11 @@ def settled(text: bytes, like: bytes, hunks: Sequence[tuple[int, int, int, int]]
     return b"".join([*result, *lines[at:]])
 
 
+def quoted(paths: Sequence[str]) -> str:
+    """File names for a printed command. The shell takes them as they are, and so does Git, for which [id].txt is also a pattern."""
+    return shlex.join(f":(literal){path}" if path.startswith(":") or set(path) & set("*?[\\") else path for path in paths)
+
+
 def some(paths: Sequence[str]) -> str:
     return ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")
 
@@ -1637,7 +1642,7 @@ class Repairs:
         paths = self.bench.changes_to_protected(before, merge)
         if not paths or self.git.carry(merge, before, target)[1]:
             return []
-        files = shlex.join(paths)
+        files = quoted(paths)
         change = f"git diff --binary --no-renames {self.git.short(merge)} {self.git.short(before)} -- {files}"
         return [f"{change} | git apply --3way --index && git commit -m \"Restore the fork's files\" -- {files}"]
 
@@ -2072,7 +2077,7 @@ class Repairs:
         # Only of a patch: the commit that brought work of its own has added these lines too.
         for sha in dict.fromkeys(mine for (_, mine), sha in zip(commits, has, strict=True) if sha):
             if copies := [path for path in self.changes(sha) if path in strays and self.second_copy(built, current, path, sha)]:
-                files, merge = shlex.join(copies), f"git merge --no-edit {self.b.integration}"
+                files, merge = quoted(copies), f"git merge --no-edit {self.b.integration}"
                 waits = "" if git.is_ancestor(integration, develop) else f" && {merge}"
                 step = (f"git switch {self.b.develop}{waits} && git restore --source={git.short(built)} --staged --worktree -- {files} "
                         f"&& git commit -m 'Remove the second copy of {git.short(sha)}' -- {files}")
@@ -2125,7 +2130,7 @@ class Repairs:
         steps: list[str] = []
 
         def step(switch: str, paths: Sequence[str], then: str, start: str = start) -> None:
-            files = shlex.join(paths)
+            files = quoted(paths)
             # Not the two branches: integration can be ahead of develop, and a patch can touch the same file.
             # The paths at the end keep other staged work out of the commit.
             steps.append(f"git switch {switch} && git diff --binary --no-renames {self.git.short(start)} {self.git.short(change)} -- {files} "
