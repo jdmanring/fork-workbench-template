@@ -1,6 +1,6 @@
-# Contributing to the template
+# Contributing to Fork Workbench
 
-This file is about the template itself. For work in a fork that uses it, see [docs/fork/guide.md](docs/fork/guide.md).
+This file is about the workbench itself. For work in a fork that uses it, see [docs/fork/guide.md](docs/fork/guide.md).
 
 ## Rules
 

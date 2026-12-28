@@ -2254,10 +2254,10 @@ def init(args: argparse.Namespace) -> int:
         raise WorkbenchError("run this inside a clone of your fork")
     git = Git(Path(found.stdout.rstrip("\n")))
     if git.root.resolve() == template:
-        raise WorkbenchError("this is the template itself; run the command inside a clone of your fork")
+        raise WorkbenchError("this is Fork Workbench itself; run the command inside a clone of your fork")
     absent = [name for name in SHIPPED if not (template / name).exists()]
     if absent:
-        raise WorkbenchError(f"{template} is not a complete copy of the template: no {', '.join(absent)}")
+        raise WorkbenchError(f"{template} is not a complete copy of Fork Workbench: no {', '.join(absent)}")
     refuse_shallow(git)
     names = Branches()
     config = Config(upstream_remote=args.remote)

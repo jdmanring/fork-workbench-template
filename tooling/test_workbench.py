@@ -2773,9 +2773,9 @@ class InitTest(ForkCase):
         self.git("branch", "integration", cwd=self.new)
         self.assertIn("only one of", self.fails("init", "--upstream", str(self.up), cwd=self.new))
 
-    @unittest.skipUnless((TOOL.parents[1] / ".git").exists(), "the template is not a Git checkout")
-    def test_refuses_to_run_in_the_template(self) -> None:
-        self.assertIn("template itself", self.fails("init", cwd=TOOL.parent))
+    @unittest.skipUnless((TOOL.parents[1] / ".git").exists(), "this is not a Git checkout")
+    def test_refuses_to_run_in_its_own_repository(self) -> None:
+        self.assertIn("this is Fork Workbench itself", self.fails("init", cwd=TOOL.parent))
 
 
 class NamesTest(unittest.TestCase):
@@ -2904,7 +2904,7 @@ class WalkthroughTest(ForkCase):
         shutil.copytree(TOOL.parents[1] / "docs", template / "docs")
         shutil.copytree(TOOL.parents[1] / ".github", template / ".github")
         self.commit({}, "template", template)
-        places = {"example/widget": self.widget, "you/widget": self.tmp / "widget-fork", "jdmanring/fork-workbench-template": template}
+        places = {"example/widget": self.widget, "you/widget": self.tmp / "widget-fork", "jdmanring/fork-workbench": template}
         for name, place in places.items():
             self.git("config", "--global", f"url.{place}.insteadOf", f"https://github.com/{name}", cwd=self.tmp)
 

@@ -3,7 +3,7 @@
 
 name: Test
 
-# Tests the template itself. "workbench.py init" does not copy this file into a fork.
+# Tests the workbench itself. "workbench.py init" does not copy this file into a fork.
 
 on:
   push:

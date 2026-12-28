@@ -118,8 +118,8 @@ What `check` writes in the column Notes is explained in [Keep patches applicable
 
 | Message | Do this |
 |---|---|
-| `run this inside a clone of your fork`, `this is the template itself` | Go to the clone of your fork, and call the script of the template from there, as in the [walkthrough](walkthrough.md#2-set-up-the-branches) |
-| `is not a complete copy of the template` | Clone the whole template again |
+| `run this inside a clone of your fork`, `this is Fork Workbench itself` | Go to the clone of your fork, and call the script of Fork Workbench from there, as in the [walkthrough](walkthrough.md#2-set-up-the-branches) |
+| `is not a complete copy of Fork Workbench` | Clone the whole repository again |
 | `there is no remote ...; name the project you forked` | Add `--upstream <address of the original project>` |
 | `remote ... already points to` | Leave `--upstream` out, or correct the address: `git remote set-url upstream <address>` |
 | `cannot tell upstream's default branch` | Add `--branch <name>` |

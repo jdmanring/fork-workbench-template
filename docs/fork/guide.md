@@ -522,7 +522,7 @@ fork_only = true
 
 ## Adopt the workbench in a fork that has these branches
 
-- [ ] Run `init` in a clone, as the README of the template shows. It finds `upstream-mirror` and `integration`, and puts its files on the new branch `fork/workbench`. It replaces an older `sync-upstream.yml` there, brings along your files in `docs/fork/`, also if only `develop` had them, and changes no other branch.
+- [ ] Run `init` in a clone, as the README of Fork Workbench shows. It finds `upstream-mirror` and `integration`, and puts its files on the new branch `fork/workbench`. It replaces an older `sync-upstream.yml` there, brings along your files in `docs/fork/`, also if only `develop` had them, and changes no other branch.
 - [ ] On `fork/workbench`, remove the scripts that this replaces, for example `git rm -r tooling/sync-upstreams`.
 - [ ] Copy the old list of protected files and the old gates to `workbench.toml`.
 - [ ] Run `python3 tooling/workbench.py gates`. It MUST pass.
@@ -531,11 +531,11 @@ fork_only = true
 
 ## Update the workbench
 
-`python3 tooling/workbench.py --version` names the version in the fork. Read the release notes of the template from there to the new version: they say what breaks and what to change.
+`python3 tooling/workbench.py --version` names the version in the fork. Read the release notes of Fork Workbench from there to the new version: they say what breaks and what to change.
 
 ```bash
 git switch integration
-cp ../fork-workbench-template/tooling/workbench.py tooling/workbench.py
+cp ../fork-workbench/tooling/workbench.py tooling/workbench.py
 git commit -am "Update the workbench"
 git switch develop
 git merge --no-edit integration

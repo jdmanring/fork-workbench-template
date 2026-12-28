@@ -15,9 +15,9 @@ It is a method, written down step by step, and one Python script that does the e
 The short version, for those who know the method. You need a full clone, not a shallow one.
 
 ```bash
-git clone https://github.com/jdmanring/fork-workbench-template
+git clone https://github.com/jdmanring/fork-workbench
 cd <your clone of your fork>
-python3 ../fork-workbench-template/tooling/workbench.py init --upstream <address of the original project>
+python3 ../fork-workbench/tooling/workbench.py init --upstream <address of the original project>
 git switch integration
 # review the gates in workbench.toml, then
 python3 tooling/workbench.py gates
@@ -103,7 +103,7 @@ Everything in `docs/fork/` is copied into your fork.
 | [Runbook](docs/fork/runbook.md) | Understand an error message |
 | [Filing guide](docs/fork/filing-guide.md) | Write issues and pull requests that upstream accepts |
 | [Fork management](docs/fork/README.md) | See the rules on one page, for people and AI agents working in the fork |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Work on this template |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Work on the workbench itself |
 
 ## License
 

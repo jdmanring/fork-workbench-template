@@ -32,11 +32,11 @@ upstream ──> upstream-mirror ──> integration ──> develop ──> mai
 
 ## 1. Fork and clone
 
-On GitHub, open the upstream project and choose **Fork**. Then clone your fork, and the template beside it:
+On GitHub, open the upstream project and choose **Fork**. Then clone your fork, and Fork Workbench beside it:
 
 ```bash
 git clone https://github.com/you/widget
-git clone https://github.com/jdmanring/fork-workbench-template
+git clone https://github.com/jdmanring/fork-workbench
 cd widget
 ```
 
@@ -45,7 +45,7 @@ Do not use `--depth`. The history is needed to compare the two sides.
 ## 2. Set up the branches
 
 ```bash
-python3 ../fork-workbench-template/tooling/workbench.py init --upstream https://github.com/example/widget
+python3 ../fork-workbench/tooling/workbench.py init --upstream https://github.com/example/widget
 git switch integration
 ```
 
