@@ -2,6 +2,8 @@
 
 This file is about the workbench itself. For work in a fork that uses it, see [docs/fork/guide.md](docs/fork/guide.md).
 
+The [code of conduct](CODE_OF_CONDUCT.md) applies to every contribution and discussion.
+
 ## Rules
 
 - `tooling/workbench.py` MUST run with the standard library of Python 3.11 alone.
