@@ -1,37 +1,109 @@
 # Fork Workbench
 
-Turn an upstream project into a fork that you can maintain and publish, without losing the way back.
+Keep your own version of somebody else's project, and still take in every update of the original.
 
-- **Take in upstream.** New commits are merged, checked by your own tests, and accepted only if they pass.
-- **Keep each change separate.** Each one is a branch of its own, tested against the newest upstream and ready to be sent there.
-- **Publish the result.** `main` is upstream plus the changes you chose, tested as a whole and tagged, under upstream's name or your own.
+[![Tests on main](https://github.com/jdmanring/fork-workbench/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/jdmanring/fork-workbench/actions/workflows/test.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-It is a method, written down step by step, and one Python script that does the error-prone parts. The script needs Python 3.11 and Git 2.38 and installs nothing.
+Such a version is called a **fork**, and the original project is called **upstream**.
 
-**[Start with the walkthrough.](docs/fork/walkthrough.md)** It goes from the first clone to a released fork that has taken in an update, with every command.
+- **Take in upstream.** New code is merged, checked by your own tests, and accepted only if they pass.
+- **Keep each change separate.** Each one is a branch of its own, ready to be sent to upstream.
+- **Publish the result.** `main` is upstream plus the changes you chose, tested as a whole.
+
+It is a method, written down step by step, and one Python script that does the error-prone parts.
+
+| You want to | Go to |
+|---|---|
+| Learn it, from the first clone to a release | [Walkthrough](docs/fork/walkthrough.md) |
+| Set up your fork now | [Set up a fork](#set-up-a-fork) |
+| Let an AI assistant do it | Tell it: *"Read AGENTS.md in https://github.com/jdmanring/fork-workbench, and set up my fork with it."* |
+| Do one task, or look up a setting | [Guide](docs/fork/guide.md) |
+| Understand an error message | [If it fails](#if-it-fails) |
+
+## What works today
+
+- The script works on Linux and macOS, and every command is tested there.
+- Windows is untested.
+- The scheduled update on GitHub is tested only by running its steps on local repositories. It has not yet run in a real fork.
+- There is no numbered release yet. You use the newest state of `main`.
+
+## When to use something else
+
+Use Fork Workbench if you change a project and want to follow its updates for a long time. Otherwise:
+
+- To keep a fork identical to upstream, use the "Sync fork" button on GitHub or [wei/pull](https://github.com/wei/pull). Both need less setup.
+- To carry patches as files rather than branches, use [quilt](https://savannah.nongnu.org/projects/quilt), [StGit](https://github.com/stacked-git/stgit) or `gbp pq`.
+- To move code between repositories with different layouts, use [Copybara](https://github.com/google/copybara) or [Josh](https://github.com/josh-project/josh).
+
+## Requirements
+
+- Linux or macOS
+- Python 3.11 or newer, and Git 2.38 or newer. The script installs nothing.
+- A full clone of your fork, not one made with `--depth`
 
 ## Set up a fork
 
-The short version, for those who know the method. You need a full clone, not a shallow one.
+**1. Get the workbench,** beside the clone of your fork:
 
 ```bash
 git clone https://github.com/jdmanring/fork-workbench
+```
+
+You now have the folder `fork-workbench`.
+
+**2. Install it into your fork.** Put in your folder and the address of the original project:
+
+```bash
 cd <your clone of your fork>
 python3 ../fork-workbench/tooling/workbench.py init --upstream <address of the original project>
-git switch integration
-# review the gates in workbench.toml, then
+```
+
+You see `Created upstream-mirror` and `Created develop.` Your existing branches stay as they are.
+
+**3. Choose your gates.** A **gate** is a command that must succeed before code goes on, such as a build or a test. Run `git switch integration`, write the gates into `workbench.toml`, and try them:
+
+```bash
 python3 tooling/workbench.py gates
+```
+
+You see `passed:` and the names of your gates.
+
+**4. Save this state:**
+
+```bash
 git commit -am "Set the gates"
 git tag LKG-start
 git switch develop
 git merge --no-edit integration
 ```
 
-`init` creates the branches `upstream-mirror`, `integration` and `develop`, and commits the script, its settings, a workflow and the documentation in `docs/fork/`. Your existing branches stay as they are, so [bring in the changes](docs/fork/guide.md#bring-in-changes-you-already-have) that you already have on `main`. It stops if upstream has a file by one of those names. In a fork that has these branches, it puts its files on `fork/workbench` for you to review.
+**5. Look at the result:**
+
+```bash
+python3 tooling/workbench.py status
+```
+
+You see how many commits wait between the branches, and no `warning:`.
+
+Does your fork have changes already? [Bring them in](docs/fork/guide.md#bring-in-changes-you-already-have). If not, [make your first change](docs/fork/walkthrough.md#4-make-your-first-change).
+
+## If it fails
+
+| Message | Cause | Do this |
+|---|---|---|
+| `run this inside a clone of your fork` | You are in another folder | `cd` into the clone of your fork |
+| `this clone is shallow` | It was made with `--depth` | `git fetch --unshallow` |
+| `upstream already has ... which this would overwrite` | Upstream has files with the same names | Fork Workbench does not fit this project as it is. [Tell us](https://github.com/jdmanring/fork-workbench/issues) |
+| `already set up` | `init` ran before | Go on with step 3 |
+| `no gates are configured` | `workbench.toml` has no gate | Do step 3 |
+| `can't open file ... tooling/workbench.py` | You are on a branch without the script | `git switch develop` |
+| `gate ... failed` | Your build or test did not succeed | Read the lines above the message, and repair the cause |
+
+Every other message is in the [runbook](docs/fork/runbook.md).
 
 ## How it works
 
-What upstream made, what makes the fork yours, and each of your changes stay on separate branches until they are put together and tested:
+Read this diagram from left to right: new code of upstream enters on the left, and your release comes out on the right. Your own changes join from below. Each name is a branch, and each arrow copies commits to the next one. At a box in brackets, `[ merge + gates ]`, the script puts both sides together and runs your tests. Only if they pass does the code go on.
 
 ```
 upstream/main ──> upstream-mirror ──> [ merge + gates ] ──> integration ──> develop ──> [ merge + gates ] ──> main
@@ -57,6 +129,8 @@ A **gate** is a shell command from `workbench.toml`, such as a build or a test r
 
 ## What it guards against
 
+Find the left column in your own experience: these are the usual ways to lose work or to release something broken. The right column says what the script does then. You do not need to know this table to start.
+
 | Situation | What happens |
 |---|---|
 | A gate fails after a sync | `integration` does not move. The gate runs again on plain upstream, to show whether the failure is there without the fork too. |
@@ -64,7 +138,7 @@ A **gate** is a shell command from `workbench.toml`, such as a build or a test r
 | Upstream changes a file that belongs to the fork | The fork's version is kept, and the output names the file. |
 | Upstream deletes much of its tree, or rewrites its history | The sync stops and asks for consent. |
 | A gate edits tracked files, as `npm install` does to a lockfile | The gate counts as failed. |
-| A gate makes a commit | The gate counts as failed. Only the commit that was checked is promoted. |
+| A gate makes a commit | The gate counts as failed. The new commit was never tested, so it must not go on. |
 | A gate is skipped | No last-known-good tag is made. |
 | Two patches break a gate only in combination | `build` bisects to the patch that introduced the failure. |
 | Upstream merged a patch as a squash or a rebase | `check` recognizes it by content and says that the branch can go. |
@@ -76,21 +150,13 @@ A **gate** is a shell command from `workbench.toml`, such as a build or a test r
 
 Patches rot quietly. In one fork with 97 patch branches, 92 merged cleanly into upstream on the day of the last sync. After 1,260 more upstream commits, 21 did. A fork that only tests its merged branch does not notice this until someone tries to file one of those patches.
 
-## When to use something else
-
-- To keep a fork identical to upstream, use the "Sync fork" button on GitHub or [wei/pull](https://github.com/wei/pull). Both need less setup.
-- To carry patches as files rather than branches, use [quilt](https://savannah.nongnu.org/projects/quilt), [StGit](https://github.com/stacked-git/stgit) or `gbp pq`.
-- To move code between repositories with different layouts, use [Copybara](https://github.com/google/copybara) or [Josh](https://github.com/josh-project/josh).
-
 ## Limits
 
 - GitHub is assumed only by the workflow file. The script works with any Git host.
 - Conflict resolutions are recorded in the clone where they were made. CI does not have them.
-- A clean merge in `check` means that the text applies. Only `check --ready` runs the gates on it.
+- `check` finds out whether a patch still fits into the newest upstream without a conflict. It does not run your tests, so the patch can still be broken. `check --ready` runs them too.
 - Gates run upstream's code. On your own machine it has your permissions, as with any build of upstream.
 - The workbench does not rename a project for you. It keeps a rename intact while upstream changes, and a gate shows where the old name comes back.
-- Windows is untested.
-- The scheduled workflow is tested by running its steps on local repositories. It has not yet run on GitHub in a real fork.
 
 ## Documentation
 
@@ -103,8 +169,13 @@ Everything in `docs/fork/` is copied into your fork.
 | [Runbook](docs/fork/runbook.md) | Understand an error message |
 | [Filing guide](docs/fork/filing-guide.md) | Write issues and pull requests that upstream accepts |
 | [Fork management](docs/fork/README.md) | See the rules on one page, for people and AI agents working in the fork |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Work on the workbench itself |
+| [AGENTS.md](AGENTS.md) | Let an AI assistant set up your fork |
 
-## License
+## Help, security, contributing, license
 
-[MIT](LICENSE). `init` copies the license text along with the files. It covers the workbench only, not the project that it manages.
+- **Report a fault:** [open an issue](https://github.com/jdmanring/fork-workbench/issues). Say what you ran, what it printed, and your system.
+- **Report a security fault:** in private, as [SECURITY.md](SECURITY.md) says.
+- **Change the workbench itself:** see [CONTRIBUTING.md](CONTRIBUTING.md).
+- **License:** [MIT](LICENSE). You may use, change and sell it, if the license text stays with it. `init` copies that text into your fork. It covers the workbench only, not the project that it manages.
+
+This project is made with the assistance of AI tools.

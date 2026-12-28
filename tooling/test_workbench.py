@@ -9,6 +9,7 @@
 """
 
 import ast
+import functools
 import json
 import os
 import re
@@ -3269,7 +3270,7 @@ class DocsTest(unittest.TestCase):
 
     def test_no_command_opens_an_editor(self) -> None:
         """An agent without a terminal would wait for the editor forever."""
-        for page in (self.ROOT / "README.md", *(self.ROOT / "docs/fork").glob("*.md")):
+        for page in (self.ROOT / "README.md", self.ROOT / "AGENTS.md", *(self.ROOT / "docs/fork").glob("*.md")):
             text = page.read_text(encoding="utf-8")
             lines = [line.strip() for block in re.findall(r"```bash\n(.*?)```", text, re.DOTALL) for line in block.splitlines()]
             opens = [line for line in lines if re.match(r"git (merge|revert) ", line) and "--no-edit" not in line]
@@ -3414,6 +3415,62 @@ class WalkthroughTest(ForkCase):
         for part in ('"Gadget"', 'who or "you"', "def part"):
             self.assertIn(part, released)
         self.assertIn('"Gadget 2"', self.git("show", "integration:widget.py", cwd=fork))
+
+    def test_an_agent_can_follow_its_page_line_by_line(self) -> None:
+        """Each line runs in a new shell and in another folder, as the shell of an agent can forget both."""
+        page = (TOOL.parents[1] / "AGENTS.md").read_text(encoding="utf-8")
+        clone, start = self.tmp / "widget-fork", self.tmp / "work"
+        fork = start / "widget"
+        # Two older branches on origin, and the second one builds on the first.
+        self.git("clone", "-q", str(clone), str(fork), cwd=self.tmp)
+        self.git("switch", "-q", "-c", "old-one", cwd=fork)
+        self.commit({"widget.py": self.PROGRAM.replace("+ who", '+ (who or "you")')}, "Greet someone without a name", fork)
+        self.git("switch", "-q", "-c", "old-two", cwd=fork)
+        self.commit({"wave.py": "def wave():\n    return 1\n"}, "Wave", fork)
+        self.git("push", "-q", "origin", "old-one", "old-two", cwd=fork)
+        self.git("switch", "-q", "main", cwd=fork)
+        self.git("branch", "-q", "-D", "old-one", "old-two", cwd=fork)
+        pushed = self.git("for-each-ref", cwd=clone)
+
+        gate = re.findall(r"^```toml\n(.*?)^```$", page, re.DOTALL | re.MULTILINE)[0]
+        values = {"/path/to/fork-workbench": str(start / "fork-workbench"), "/path/to/fork": str(fork), "<second name>": "two", "<name>": "one",
+                  "<second branch>": "old-two", "<branch>": "old-one"}
+        outputs: dict[str, str] = {}
+        for block in re.findall(r"^```bash\n(.*?)^```$", page, re.DOTALL | re.MULTILINE):
+            for line in block.splitlines():
+                if line.endswith("workbench.py gates"):
+                    settings = fork / "workbench.toml"
+                    settings.write_text(re.sub(r"# \[\[gate\]\].*", lambda _: gate, settings.read_text(), flags=re.DOTALL))
+                command = functools.reduce(lambda text, item: text.replace(*item), values.items(), line)
+                self.assertNotRegex(command, r"<\w")
+                done = subprocess.run(["bash", "-c", command], cwd=start, env=self.env, stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False, timeout=60)
+                self.assertEqual(done.returncode, 0, f"{line}\n{done.stdout}")
+                outputs[line.rpartition("/path/to/fork && ")[2]] = done.stdout
+
+        installed = next(text for line, text in outputs.items() if " init " in line)
+        self.assertIn("Created upstream-mirror", installed)
+        self.assertIn("Created develop.", installed)
+        self.assertTrue(outputs["python3 tooling/workbench.py gates"].splitlines()[-1].startswith("passed:"))
+        self.assertNotIn("warning:", outputs["python3 tooling/workbench.py status"])
+        self.assertRegex(outputs["python3 tooling/workbench.py check"], r"(?s)`fix/one` +\| applies.*`fix/two` +\| applies")
+        self.assertNotIn("LEFT OUT", outputs["python3 tooling/workbench.py build"])
+        self.assertIn("(passed: ", outputs["python3 tooling/workbench.py build"])
+        self.assertEqual(outputs["git diff --stat develop candidate"], "")
+        self.assertIn("git show develop:docs/fork/README.md", self.git("show", "develop:AGENTS.md", cwd=fork))
+        self.assertEqual(self.git("for-each-ref", cwd=clone), pushed, "the page publishes nothing")
+
+    def test_the_messages_on_the_first_pages_exist(self) -> None:
+        code, rows = re.sub(r"\{[^{}]*\}", " ", TOOL.read_text(encoding="utf-8")), []
+        for name, heading in (("AGENTS.md", "## If a command fails\n"), ("README.md", "## If it fails\n")):
+            page = (TOOL.parents[1] / name).read_text(encoding="utf-8")
+            found = re.findall(r"^\| `([^`]+)`", page[page.index(heading):].split("\n## ")[0], re.MULTILINE)
+            self.assertGreater(len(found), 5)
+            rows += found
+        others = {"can't open file ... tooling/workbench.py", "Please tell me who you are", "CONFLICT"}  # Of Python and Git.
+        for row in set(rows) - others:
+            for part in row.replace("'upstream'", "...").split("..."):
+                self.assertIn(part.strip(), code)
 
 
 class RollbackTest(ForkCase):

@@ -37,6 +37,7 @@ This file is about the workbench itself. For work in a fork that uses it, see [d
 python3 tooling/test_workbench.py                      # all tests, one to two minutes
 python3 tooling/test_workbench.py SyncTest             # one class
 python3 tooling/test_workbench.py SyncTest.test_abort  # one test
+uvx --from actionlint-py actionlint                    # after a change to a workflow
 ```
 
 The tests create real repositories in the temporary directory and run the script on them. They use no network. After you add a check to the script, break it on purpose once and see its test fail.
@@ -44,7 +45,7 @@ The tests create real repositories in the temporary directory and run the script
 | Test | Fails when |
 |---|---|
 | `DocsTest` | A setting, command or message is missing from the documentation, a command would open an editor, or a link leads nowhere |
-| `WalkthroughTest` | A command of the walkthrough fails, or prints something other than the page shows |
+| `WalkthroughTest` | A command of the walkthrough or of `AGENTS.md` fails, or prints something other than the page shows |
 | `WorkflowTest` | A shell step of `sync-upstream.yml` does not work. It does not cover conditions, permissions, environments or the actions used |
 
 GitHub runs the tests on Linux for every push, and on macOS for pull requests and runs that are started by hand.
