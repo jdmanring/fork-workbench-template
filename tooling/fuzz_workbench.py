@@ -15,6 +15,7 @@ import collections
 import os
 import random
 import re
+import shlex
 import subprocess
 import sys
 import traceback
@@ -39,7 +40,7 @@ class Fork(PatchCase):
 
     def marks(self, *revisions: str) -> set[str]:
         """The marks in the files of these revisions. Without one: in the files that are checked out."""
-        return {mark for revision in revisions or ("",) for mark in re.findall(MARK, self.shell(f"git grep -hIE 'mark[0-9]+x' {revision}")[1])}
+        return set(re.findall(MARK, self.shell(f"git grep -hIE 'mark[0-9]+x' {shlex.join(revisions)}")[1]))
 
     def marks_anywhere(self) -> set[str]:
         names = self.git("for-each-ref", "--format=%(refname:short)", "refs/heads").split()
@@ -306,7 +307,7 @@ class Run:
                 return f"left out without steps: {output[-600:]}"
             code, output = self.tool("build", "--resolve")
             while code and (folder := re.search(r"commit in (.+?), then run", output)):
-                code, text = self.fork.shell(f"cd {folder[1]} && {KEEP_BOTH} git commit -q --no-edit")
+                code, text = self.fork.shell(f"cd {shlex.quote(folder[1])} && {KEEP_BOTH} git commit -q --no-edit")
                 if code:
                     return f"cannot settle: {text}"
                 code, output = self.tool("build")
