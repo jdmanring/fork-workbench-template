@@ -256,7 +256,7 @@ python3 tooling/workbench.py rollback --tag LKG-20260803-203600
 | `landed` | Read the note. If it says that the branch can go, delete it and its drafts |
 | `took it and then reverted it` | Read upstream's reason for the revert before you file it again |
 | `N of M commits already upstream` | The same rebase drops them |
-| `contains commits of fork history` | It was started from the wrong branch, or rebased onto it. `status` prints the command that moves its own commits back. If it prints none, start again from `upstream-mirror` and cherry-pick the commits that belong to the patch |
+| `contains commits of fork history` | It was started from the wrong branch, or rebased onto it. `status` prints the commands that move its own commits back |
 | `is in integration too` | Someone merged `develop` or the patch into `integration`, so no rebuild can leave the patch out. [Take it out](#take-a-patch-out-of-integration) |
 | `merged it and took it out again` | Run the command that the note gives, then `git switch develop` |
 | `more than N commits` | Split the patch, or squash it |
@@ -360,7 +360,7 @@ git tag v1.4.1
 
 To publish it: `git push --atomic origin main v1.4.1`.
 
-Then make it a patch, which also brings it into `develop`. A commit that is in no patch branch is lost in the next rebuild:
+Then make it a patch, which also brings it into `develop`. Until then, `status` warns that `main` has work that `develop` does not have:
 
 ```bash
 git switch -c fix/thing upstream-mirror

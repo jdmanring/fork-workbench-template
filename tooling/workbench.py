@@ -31,8 +31,10 @@ if __name__ == "__main__" and not sys.flags.safe_path:
 import argparse
 import contextlib
 import fnmatch
+import functools
 import hashlib
 import io
+import itertools
 import json
 import os
 import re
@@ -90,6 +92,10 @@ def say(message: str = "", stream: TextIO | None = None) -> None:
 
 def warn(message: str) -> None:
     say(f"warning: {message}", sys.stderr)
+
+
+def some(paths: Sequence[str]) -> str:
+    return ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")
 
 
 def plural(count: int, noun: str) -> str:
@@ -285,6 +291,12 @@ class Git:
         """A commit that no branch has, to compare with."""
         identity = ("-c", "user.name=workbench", "-c", "user.email=workbench@localhost", "-c", "commit.gpgSign=false")
         return self.out(*identity, "commit-tree", tree, *(part for p in parents for part in ("-p", p)), "-m", "compare")
+
+    def carry(self, before: str, after: str, onto: str) -> tuple[str, list[str]]:
+        """Apply the change between two commits or trees to a third, by content alone, whatever their histories are."""
+        start = self.commit_tree(f"{before}^{{tree}}")
+        sides = [self.commit_tree(f"{side}^{{tree}}", start) for side in (onto, after)]
+        return self.merge_tree(sides[0], sides[1])
 
     def unmerged(self) -> list[str]:
         return self.paths("diff", "--name-only", "--diff-filter=U", "-z")
@@ -927,202 +939,6 @@ class Workbench:
                 patch.problems.append(f"contains forbidden text: {', '.join(hits)}")
         return patch
 
-    def brought_in_by(self, patches: dict[str, str]) -> list[str]:
-        """The commits on integration itself that brought these patches, newest first. Empty if one is not found."""
-        mirror, integration = self.require(self.config.branches.mirror), self.require(self.config.branches.integration)
-        line = self.git.lines("rev-list", "--first-parent", integration, f"^{mirror}")
-        brought = set()
-        for commit in patches.values():
-            sources = [row[2:] for row in self.git.lines("cherry", commit, integration, mirror) if row.startswith("-")]
-            if self.git.is_ancestor(commit, integration):
-                sources.append(commit)
-            if not sources:
-                return []
-            brought.update(next(sha for sha in reversed(line) if self.git.is_ancestor(source, sha)) for source in sources)
-        return [sha for sha in line if sha in brought]
-
-    def start_in_fork(self, commit: str) -> str | None:
-        """Where the own commits of a patch branch begin, if it was started from integration or develop."""
-        starts = []
-        for name in (self.config.branches.integration, self.config.branches.develop):
-            branch = self.find(name)
-            # Not the merge base: once develop has merged the patch, that is the patch itself.
-            line = set(self.git.lines("rev-list", "--first-parent", branch)) if branch else set()
-            start = next((sha for sha in self.git.lines("rev-list", "--first-parent", commit) if sha in line), None)
-            if start:
-                starts.append(start)
-        if not starts:
-            return None
-        start = min(starts, key=lambda sha: self.git.count(commit, f"^{sha}"))
-        # Nothing after the start: develop was fast-forwarded to the patch, and a rebase would leave it empty.
-        own = self.git.count(commit, f"^{start}")
-        return None if own == 0 or self.git.count("--merges", commit, f"^{start}") else start
-
-    def warn_of_patches_in_integration(self) -> None:
-        """Whoever merges develop into integration takes every patch along, and gets no error from Git."""
-        b = self.config.branches
-        mirror, integration = self.find(b.mirror), self.find(b.integration)
-        if mirror is None or integration is None:
-            return
-        own = set(self.git.paths("diff", "--name-only", "-z", mirror, integration))
-        found, taken_back, moved = [], [], []
-        with contextlib.suppress(WorkbenchError):  # A wrong order is an error of build, not of this.
-            for name, commit in self.patch_branches().items():
-                with contextlib.suppress(WorkbenchError):  # No common history.
-                    files = self.git.paths("diff", "--name-only", "-z", f"{mirror}...{commit}")
-                    if files and own.issuperset(files) and self.adds_nothing(integration, commit):
-                        found.append(name)
-                    elif self.taken_back(integration, commit):
-                        taken_back.append(name)
-                    else:
-                        lone = self.git.count(commit, f"^{mirror}", f"^{integration}")
-                        # What a newer upstream brought is in neither, so only commits of integration make a difference.
-                        if self.git.count(commit, f"^{mirror}") > lone:
-                            moved.append(name)
-        for name in moved:
-            commit = self.require(name)
-            start = self.start_in_fork(commit)
-            if start is None:
-                repair = "docs/fork/guide.md, 'Keep patches applicable'"
-            else:
-                repair = (f"\n  1. git rebase --onto {b.mirror} {self.git.short(start)} {shlex.quote(name)} && git switch {b.develop}\n"
-                          "If the fork has changed the same lines, the build then leaves the patch out, and says how to settle that")
-            warn(f"{name} contains commits of the fork, so upstream cannot take it. Somebody started it from {b.integration} or "
-                 f"{b.develop}, or moved or merged it. To move its own commits back: {repair}")
-        if found:
-            brought = self.brought_in_by({name: self.require(name) for name in found})
-            repair = f" docs/fork/guide.md, 'Take a patch out of {b.integration}'"
-            if brought:
-                renew = [self.renewal(name) for name in found if self.git.is_ancestor(self.require(name), integration)]
-                steps = [
-                    f"git switch {b.develop} && git merge --no-edit {b.integration}",
-                    f"git switch {b.integration} && git revert --no-edit -m 1 {' '.join(self.git.short(sha) for sha in brought)}",
-                    *([" && ".join(renew)] if renew else []),
-                    # 'ours' keeps the patches in develop, which the revert would otherwise take out there too.
-                    f"git switch {b.develop} && git merge --no-edit -s ours {b.integration}",
-                ]
-                repair = "".join(f"\n  {number}. {step}" for number, step in enumerate(steps, 1))
-            warn(f"{', '.join(found)} is in {b.integration} too, so no build can leave it out. Somebody merged {b.develop} or "
-                 f"the patch there. To repair it, one step after the other:{repair}")
-        if taken_back:
-            warn(f"{b.integration} merged {', '.join(taken_back)} and took it out again. Git takes it for merged, so a build leaves it "
-                 f"out. To renew it: {' && '.join(self.renewal(name) for name in taken_back)} && git switch {b.develop}")
-
-    def warn_of_strays(self) -> None:
-        """Compare develop with integration plus the patches that it has taken, without a checkout."""
-        b = self.config.branches
-        mirror, integration, develop = self.find(b.mirror), self.find(b.integration), self.find(b.develop)
-        if mirror is None or integration is None or develop is None:
-            return
-        # What integration has and develop does not is waiting, not astray.
-        current, conflicts = self.git.merge_tree(develop, integration)
-        built, unknown = integration, set(conflicts)
-        taken: dict[str, str] = {}
-        with contextlib.suppress(WorkbenchError):  # A wrong order is an error of build, not of this.
-            for name, commit in self.patch_branches().items():
-                with contextlib.suppress(WorkbenchError):  # No common history.
-                    state = self.in_develop(commit)
-                    tip = commit
-                    if self.taken_back(integration, commit):
-                        commit = self.as_new(commit)
-                    tree, conflicts = self.git.merge_tree(built, commit)
-                    if state == "differs" or (state == "yes" and conflicts):
-                        # Somebody has settled this by hand in develop, so any content can be right.
-                        unknown.update(self.git.paths("diff", "--name-only", "-z", f"{mirror}...{commit}"))
-                    elif state == "yes":
-                        built = self.git.commit_tree(tree, built, commit)
-                        taken[name] = tip
-        strays = [
-            path for path in self.git.paths("diff", "--no-renames", "--name-only", "-z", built, current) if path not in unknown
-        ]
-        if not strays:
-            return
-        more = f" and {len(strays) - 5} more" if len(strays) > 5 else ""
-        warn(f"{b.develop} has changes that are in no patch branch and not on {b.integration}: {', '.join(strays[:5])}{more}. "
-             f"The next rebuild would lose them. To put them in their place:\n{self.steps_for_strays(built, current, strays, taken)}\n"
-             f"For a change that only this fork wants, see docs/fork/guide.md, 'Move work out of develop'")
-
-    def steps_for_strays(self, built: str, current: str, strays: Sequence[str], taken: dict[str, str]) -> str:
-        """Commands that take each change out of develop to where it applies: integration, a new patch, or an old one."""
-        b = self.config.branches
-        start = self.git.commit_tree(f"{built}^{{tree}}")
-        change = self.git.commit_tree(current, start)
-
-        def misfits(target: str) -> set[str]:
-            return set(self.git.merge_tree(self.git.commit_tree(f"{target}^{{tree}}", start), change)[1])
-
-        belongs = (*self.config.protected, *SHIPPED, CONFIG_NAME)
-        own = set(self.git.paths("diff", "--no-renames", "--name-only", "-z", built, current, "--", *belongs))
-        fork_only = [path for path in strays if path in own]
-        rest = [path for path in strays if path not in own]
-        steps = []
-
-        def step(switch: str, paths: Sequence[str], then: str) -> None:
-            files = shlex.join(paths)
-            # Not the two branches: integration can be ahead of develop, and a patch can touch the same file.
-            # The paths at the end keep other staged work out of the commit.
-            steps.append(f"git switch {switch} && git diff --binary --no-renames {self.git.short(start)} {self.git.short(change)} -- {files} "
-                         f"| git apply --3way --index && git commit -m '<what it does>' -- {files} && git switch {b.develop}{then}")
-
-        if fork_only:
-            step(b.integration, fork_only, f" && git merge --no-edit {b.integration}")
-        held = misfits(b.mirror) if rest else set()
-        fresh = [path for path in rest if path not in held]
-        if fresh:
-            step(f"-c fix/<name> {b.mirror}", fresh, "  # one such branch for each change; do not cherry-pick it, develop has it")
-        rest = [path for path in rest if path in held]
-        for name, commit in taken.items():  # A change of lines that a patch brought belongs to that patch.
-            touched = set(self.git.paths("diff", "--no-renames", "--name-only", "-z", f"{b.mirror}...{commit}")) & set(rest)
-            fitting = [path for path in rest if path in touched - misfits(commit)] if touched else []
-            if fitting:
-                step(shlex.quote(name), fitting, "")
-                rest = [path for path in rest if path not in fitting]
-        lines = [f"  {number}. {text}" for number, text in enumerate(steps, 1)]
-        if rest:
-            lines.append(f"  By hand, as they build on other changes: {', '.join(rest)}")
-        return "\n".join(lines)
-
-    def warn_of_unchecked_integration(self) -> None:
-        """Upstream merged into integration with Git alone: no gate ran, and no file was protected."""
-        name = self.config.branches.integration
-        integration, upstream = self.find(name), self.git.commit(self.config.upstream_ref)
-        tags = self.known_good()
-        if integration is None or upstream is None or not tags:
-            return
-        rows = self.git.lines(
-            "log", "--first-parent", "--merges", "--format=%h %P %s", integration, "--not", *(sha for _, sha in tags)
-        )
-        for row in rows:
-            merge, first, source, subject = row.split(" ", 3)
-            if not subject.startswith("Merge upstream ") and self.git.is_ancestor(source, upstream):
-                protected = self.changes_to_protected(first, merge)
-                files = f" It changed these protected files: {', '.join(protected)}. Compare them with {first[:9]}." if protected else ""
-                warn(f"{name} has taken commits of upstream without sync, in the merge {merge}, so no gate has checked them.{files} "
-                     f"To make up for it:\n  1. {RUN} gates {name}\n  2. git tag LKG-checked-{merge} {name}")
-                return
-
-    def merged_by_hand(self) -> str | None:
-        """Why develop must not be released as it is: upstream was merged into it without sync."""
-        c, b = self.config, self.config.branches
-        develop, integration = self.find(b.develop), self.find(b.integration)
-        upstream = self.git.commit(c.upstream_ref)
-        if develop is None or integration is None or upstream is None:
-            return None
-        # What a sync made carries an LKG tag. After a rollback, only develop may still have it.
-        for row in self.git.lines(
-            "rev-list", "--first-parent", "--merges", "--parents", develop, "--not", integration, "--tags=LKG-*"
-        ):
-            merge, _, *sources = row.split()
-            for source in sources:
-                if self.git.is_ancestor(source, upstream) and not self.git.is_ancestor(source, integration):
-                    return (
-                        f"{b.develop} has taken commits of upstream without sync, in the merge {self.git.short(merge)}. No gate "
-                        f"has checked them, and protected files may have changed. To put it right:\n"
-                        f"  1. {RUN} sync\n"
-                        f"  2. git switch {b.develop} && git merge --no-edit {b.integration}"
-                    )
-        return None
-
     def adds_nothing(self, target: str, commit: str) -> bool:
         """Whether merging the commit would leave the content of the target as it is."""
         tree, conflicts = self.git.merge_tree(target, commit)
@@ -1136,11 +952,13 @@ class Workbench:
         return self.git.commit_tree(f"{commit}^{{tree}}", base)
 
     def taken_back(self, target: str, commit: str) -> bool:
-        """Whether the target merged the commit and then reverted it. Git will not merge it again."""
-        if not self.git.is_ancestor(commit, target):
+        """Whether the target merged the commit, or commits before it, and then reverted them. Git will not merge them again."""
+        mirror = self.find(self.config.branches.mirror) or self.config.upstream_ref
+        if self.git.count(commit, f"^{mirror}") == self.git.count(commit, f"^{mirror}", f"^{target}"):
             return False
-        tree, conflicts = self.git.merge_tree(target, self.as_new(commit))
-        return not conflicts and tree != self.git.out("rev-parse", f"{target}^{{tree}}")
+        now, conflicts = self.git.merge_tree(target, commit)
+        new, more = self.git.merge_tree(target, self.as_new(commit))
+        return not conflicts and not more and now != new
 
     def renewal(self, name: str) -> str:
         return f"git rebase --force-rebase {self.config.branches.mirror} {shlex.quote(name)}"
@@ -1368,9 +1186,9 @@ class Workbench:
                 if args.push:
                     self.require_published(b.release)
                 return 0
-            problem = self.merged_by_hand()
+            problem = Repairs(self).merged_by_hand()
             if problem:
-                raise WorkbenchError(problem)
+                raise WorkbenchError(str(problem))
             conflicts = staged.merge(base, develop, f"Release {tag}", ())
             if conflicts:
                 raise WorkbenchError(staged.conflict_help(conflicts))
@@ -1496,6 +1314,469 @@ class Workbench:
         say(f"  git switch -c fork/<name> {b.integration}  # what only this fork wants, such as its name and README")
         say(f"How to go on from there: git show {b.develop}:docs/fork/README.md")
         return 0
+
+
+@dataclass(frozen=True)
+class Problem:
+    """Something that careless work left behind, and the commands that put it right."""
+
+    text: str
+    steps: Sequence[str] = ()
+    note: str = ""
+
+    def __str__(self) -> str:
+        steps = "".join(f"\n  {number}. {step}" for number, step in enumerate(self.steps, 1))
+        return self.text + (f" To put it right:{steps}" if steps else "") + (f"\n{self.note}" if self.note else "")
+
+
+class Repairs:
+    """Finds what careless work left behind, in the order in which it has to be put right.
+
+    The steps are worked out for the repository as it is now, so only one repair is shown at a time.
+    What a branch holds is decided by content: Git's history does not say it after a cherry-pick or a revert."""
+
+    def __init__(self, bench: Workbench) -> None:
+        self.bench, self.git, self.config, self.b = bench, bench.git, bench.config, bench.config.branches
+        self.mirror, self.integration, self.develop = (bench.find(n) for n in (self.b.mirror, self.b.integration, self.b.develop))
+        self.upstream = self.git.commit(self.config.upstream_ref) or self.mirror or ""
+
+    def show(self) -> None:
+        """The command itself has succeeded, and a failure in here must not make it look otherwise."""
+        try:
+            self.look()
+        except WorkbenchError as error:
+            warn(f"cannot tell whether careless work was left behind, because {error}")
+
+    def look(self) -> None:
+        if self.mirror is None or self.integration is None or self.develop is None:
+            return
+        for check in (self.unfinished, self.uncommitted, self.on_mirror, self.merged_by_hand, self.waiting_revert, self.waiting_conflict,
+                      self.unchecked, self.moved, self.in_integration, self.taken_back, self.only_released, self.strays):
+            problem = check()
+            if problem and problem.steps:
+                if check not in (self.unfinished, self.uncommitted) and self.edited():
+                    first = "git commit -am '<what it does>'  # your own edits first, or the next steps stop at them"
+                    problem = replace(problem, steps=[first, *problem.steps])
+                warn(f"{problem}\nThen run '{RUN} status' again: it shows one repair at a time.")
+                return
+            if problem:
+                warn(str(problem))
+
+    def edited(self) -> list[str]:
+        return self.git.paths("diff", "--name-only", "-z", "HEAD")
+
+    @functools.cached_property
+    def patches(self) -> dict[str, str]:
+        with contextlib.suppress(WorkbenchError):  # A wrong order is an error of build, not of this.
+            return {n: c for n, c in self.bench.patch_branches().items()
+                    if self.git.run("merge-base", self.mirror or "", c, check=False).returncode == 0}
+        return {}
+
+    def fork_only(self, paths: Sequence[str]) -> set[str]:
+        """Those of the paths that belong to the fork, so that a change of them is never a patch."""
+        tree = [path for path in (*self.config.protected, *SHIPPED, CONFIG_NAME)]
+        return {path for path in paths if any(path == t or path.startswith(t.rstrip("/") + "/") for t in tree)}
+
+    def unfinished(self) -> Problem | None:
+        """In the middle of a merge, every command of another repair stops."""
+        folder = Path(self.git.out("rev-parse", "--absolute-git-dir"))
+        marks = {"merge": "MERGE_HEAD", "cherry-pick": "CHERRY_PICK_HEAD", "revert": "REVERT_HEAD", "rebase": "rebase-merge"}
+        for command, mark in reversed(marks.items()):
+            if (folder / mark).exists():
+                return Problem(
+                    f"A 'git {command}' has stopped in this checkout, and waits for you.",
+                    ["in each file that 'git status' lists under 'Unmerged paths', keep what both sides want, then 'git add' it",
+                     f"GIT_EDITOR=true git {command} --continue"],
+                    f"To drop it instead: git {command} --abort",
+                )
+        return None
+
+    def uncommitted(self) -> Problem | None:
+        """Edits on a branch that is no place for them can still be moved as they are."""
+        branch, paths = self.git.out("branch", "--show-current"), self.edited()
+        if not paths or branch not in (self.b.develop, self.b.release, self.b.candidate, self.b.mirror):
+            return None
+        fork_only = len(self.fork_only(paths)) == len(paths)
+        start = self.b.integration if fork_only else self.b.mirror
+        text = f"{some(paths)} changed on {branch}, and not committed. That is no place to make changes."
+        edits = self.git.run("stash", "create", check=False).stdout.strip()
+        if not edits or self.git.carry("HEAD", edits, start)[1]:
+            if branch != self.b.develop:
+                return Problem(f"{text} They do not fit on {start} as they are, so they have to be made there anew.")
+            return Problem(f"{text} They do not fit on {start} as they are.", ["git commit -am '<what it does>'"])
+        return Problem(
+            text,
+            [f"git stash && git switch -c {'fork' if fork_only else 'fix'}/<name> {start} && git stash pop",
+             # Without this, the edits come back to develop with the next switch.
+             f"git commit -am '<what it does>' && git switch {self.b.develop}  # when the change is finished"],
+            f"For a version that is out, start from {self.b.release} instead, and for this fork alone from {self.b.integration}.",
+        )
+
+    def restore(self, merge: str, before: str, target: str) -> list[str]:
+        """Give back the fork's own files that a merge by hand has changed."""
+        paths = self.bench.changes_to_protected(before, merge)
+        if not paths or self.git.carry(merge, before, target)[1]:
+            return []
+        files = shlex.join(paths)
+        change = f"git diff --binary --no-renames {self.git.short(merge)} {self.git.short(before)} -- {files}"
+        return [f"{change} | git apply --3way --index && git commit -m \"Restore the fork's files\" -- {files}"]
+
+    def on_mirror(self) -> Problem | None:
+        """Every comparison takes the mirror for upstream, so work that was committed there would never be seen."""
+        git, mirror = self.git, self.mirror or ""
+        if not self.upstream or git.is_ancestor(mirror, self.upstream):
+            return None
+        me = git.run("config", "user.email", check=False).stdout.strip()
+        others = set(git.lines("log", "--format=%ce", mirror, "--not", self.upstream)) - {me}
+        # If upstream was there once, it has rewritten its history. That is a question for 'sync'.
+        if others or mirror in git.run("reflog", "show", "--format=%H", self.config.upstream_ref, "--", check=False).stdout.split():
+            return None
+        number = git.count(mirror, f"^{self.upstream}")
+        base = git.short(git.out("merge-base", mirror, self.upstream))
+        return Problem(
+            f"{plural(number, 'commit')} on {self.b.mirror} {'is' if number == 1 else 'are'} not of upstream. Nothing is committed there.",
+            [f"git switch -c fix/<name> {self.b.mirror} && git branch -f {self.b.mirror} {base} && git switch {self.b.develop}"],
+        )
+
+    def merged_by_hand(self) -> Problem | None:
+        """Why develop must not be released as it is: upstream was merged into it without sync."""
+        if self.develop is None or self.integration is None or not self.upstream:
+            return None
+        # What a sync made carries an LKG tag. After a rollback, only develop may still have it.
+        # A patch that was rebased onto a newer upstream brings that along, and build has checked it.
+        known = ("--not", self.integration, "--tags=LKG-*", *self.patches.values())
+        newest = self.git.run("merge-base", self.develop, self.upstream, check=False).stdout.strip()
+        if not newest or not self.git.lines("rev-list", "--max-count=1", newest, *known):
+            return None
+        where, restore = f"up to {self.git.short(newest)}", []
+        for row in self.git.lines("rev-list", "--first-parent", "--merges", "--parents", self.develop, *known):
+            merge, before, *sources = row.split()
+            if any(self.git.is_ancestor(source, self.upstream) for source in sources):
+                where = f"in the merge {self.git.short(merge)}"
+                restore = [f"git switch {self.b.develop} && {step}" for step in self.restore(merge, before, self.develop)]
+        return Problem(
+            f"{self.b.develop} has taken commits of upstream without sync, {where}. "
+            "No gate has checked them, and protected files may have changed.",
+            [*restore, f"{RUN} sync"],
+        )
+
+    def waiting_revert(self) -> Problem | None:
+        """Somebody merged develop or a patch into integration and reverted that merge. For Git, the content is unwanted now."""
+        git, integration, develop = self.git, self.integration or "", self.develop or ""
+        ours = set(git.lines("rev-list", "--first-parent", develop, "--not", self.mirror or ""))
+        for commit in self.patches.values():
+            ours.update(self.own_commits(commit)[0])
+        for sha in git.lines("rev-list", "--first-parent", "--reverse", integration, f"^{develop}"):
+            match = re.search(r"This reverts commit ([0-9a-f]{40,64})", git.out("log", "-1", "--format=%B", sha))
+            if match is None or git.commit(match[1]) is None:
+                continue
+            merged = git.out("log", "-1", "--format=%P", match[1]).split()[1:]
+            # The subject: integration can have been moved forward to develop, and got a merge that was made there.
+            made_there = git.out("log", "-1", "--format=%s", match[1]).endswith(f" into {self.b.develop}")
+            if not merged or (ours.isdisjoint(merged) and not made_there):
+                continue
+            return Problem(
+                f"{self.b.integration} reverted a merge of {self.b.develop} or of a patch, in {git.short(sha)}. The next merge of "
+                f"{self.b.integration} would take that work out of {self.b.develop} too.",
+                # 'ours' keeps the content of develop, and tells Git that the revert is dealt with.
+                [f"git switch {self.b.develop} && git merge --no-edit {git.short(git.out('rev-parse', f'{sha}^'))}",
+                 f"git merge --no-edit -s ours {git.short(sha)}"],
+                "If step 1 stops with CONFLICT, keep what both sides want, 'git add' the files, 'git commit --no-edit', and go on with step 2.",
+            )
+        return None
+
+    def waiting_conflict(self) -> Problem | None:
+        """Until this is settled, nobody can tell what in these files is work of its own."""
+        conflicts = self.git.merge_tree(self.develop or "", self.integration or "")[1]
+        if not conflicts:
+            return None
+        return Problem(
+            f"{self.b.develop} and {self.b.integration} changed the same lines in {some(conflicts)}.",
+            [f"git switch {self.b.develop} && git merge --no-edit {self.b.integration}  # stops with CONFLICT",
+             "in each of these files, keep what both sides want, then 'git add' them and 'git commit --no-edit'"],
+        )
+
+    def unchecked(self) -> Problem | None:
+        """Upstream merged into integration with Git alone: no gate ran, and no file was protected."""
+        name, tags = self.b.integration, self.bench.known_good()
+        if not tags or not self.upstream:
+            return None
+        rows = self.git.lines(
+            "log", "--first-parent", "--merges", "--format=%h %P %s", self.integration or "", "--not", *(sha for _, sha in tags)
+        )
+        for row in rows:
+            merge, before, source, subject = row.split(" ", 3)
+            if not subject.startswith("Merge upstream ") and self.git.is_ancestor(source, self.upstream):
+                restore = [f"git switch {name} && {step} && git switch {self.b.develop}"
+                           for step in self.restore(merge, before, self.integration or "")]
+                return Problem(
+                    f"{name} has taken commits of upstream without sync, in the merge {merge}, so no gate has checked them.",
+                    [*restore, f"{RUN} gates {name}", f"git tag LKG-checked-{merge} {name}"],
+                )
+        return None
+
+    def versions(self, *revisions: str) -> dict[str, str]:
+        """Commits by what a rebase, a cherry-pick and an amendment keep: author, date and subject. The newest one wins."""
+        rows = self.git.lines("log", "--no-merges", "--reverse", "--format=%H %at %ae %s", *revisions, "--not", self.mirror or "", self.upstream)
+        return {row.partition(" ")[2]: row.partition(" ")[0] for row in rows}
+
+    def changes(self, commit: str) -> list[str]:
+        return self.git.paths("diff", "--no-renames", "--name-only", "-z", f"{commit}^", commit)
+
+    @functools.cached_property
+    def fork_work(self) -> set[str]:
+        """The commits on integration that change files of the fork. A copy of one is no part of a patch."""
+        return {key for key, sha in self.versions("--first-parent", self.integration or "").items() if self.fork_only(self.changes(sha))}
+
+    @functools.cached_property
+    def fork_line(self) -> set[str]:
+        return {sha for branch in (self.integration, self.develop)
+                for sha in self.git.lines("rev-list", "--first-parent", branch or "", "--not", self.mirror or "", self.upstream)}
+
+    @functools.cache  # noqa: B019
+    def own_commits(self, commit: str) -> tuple[list[str], bool]:
+        """The commits made on a patch branch itself, newest first, and whether history of the fork is in it as well."""
+        beyond, fork = ("--not", self.mirror or "", self.upstream), self.fork_line
+        line = self.git.lines("rev-list", "--first-parent", commit, *beyond)
+        own = list(itertools.takewhile(lambda sha: sha not in fork, line))
+        merges = set(self.git.lines("rev-list", "--merges", commit, *beyond))
+        copies = {sha for key, sha in self.versions(commit).items() if key in self.fork_work and self.fork_only(self.changes(sha))}
+        foreign = bool(copies) or not fork.isdisjoint(self.git.lines("rev-list", commit, *beyond))
+        return [sha for sha in own if sha not in merges | copies], foreign
+
+    def has(self, target: str, commit: str) -> bool:
+        """Whether the target has the change of this one commit already, by content."""
+        tree, conflicts = self.git.carry(f"{commit}^", commit, target)
+        return not conflicts and tree == self.git.out("rev-parse", f"{target}^{{tree}}")
+
+    def moved(self) -> Problem | None:
+        """Upstream cannot take a patch that brings commits of the fork along."""
+        for name, commit in self.patches.items():
+            own, foreign = self.own_commits(commit)
+            if not foreign:
+                continue
+            text = (f"{name} contains commits of the fork, so upstream cannot take it. Somebody started it from {self.b.integration} "
+                    f"or {self.b.develop}, or merged or rebased it.")
+            picks = " ".join(self.git.short(sha) for sha in reversed(own) if not self.has(self.mirror or "", sha))
+            more = []
+            for merge in self.git.lines("rev-list", "--first-parent", "--merges", "--reverse", commit, "--not", self.mirror or "", self.upstream):
+                parents = self.git.out("log", "-1", "--format=%P", merge).split()
+                if merge in self.fork_line or len(parents) != 2:
+                    continue
+                tree, conflicts = self.git.merge_tree(*parents)
+                if not conflicts and tree != self.git.out("rev-parse", f"{merge}^{{tree}}"):  # Something was put into the merge.
+                    auto = self.git.commit_tree(tree)
+                    more.append(f"git diff --binary --no-renames {self.git.short(auto)} {self.git.short(merge)} | git apply --3way --index "
+                                "&& git commit -m '<what it does>'")
+            if own and not picks and not more:
+                return Problem(f"{text} Upstream has all of its own changes, so it can go.",
+                               [f"git branch -m {shlex.quote(name)} dropped/{shlex.quote(name)}"])
+            if not own:  # develop was fast-forwarded to it, so its commits look like those of develop.
+                rows = self.git.lines("log", "--first-parent", "--no-merges", "--reverse", "--format=%h %s",
+                                      commit, "--not", self.mirror or "", self.upstream)
+                text += f" Which of these commits belong to it: {'; '.join(rows[-10:])}."
+                picks = "<those that belong to it, in this order>"
+            return Problem(
+                text,
+                [f"git switch --detach {self.b.mirror}" + (f" && git cherry-pick {picks}" if picks else ""),
+                 *more,
+                 f"git branch -f {shlex.quote(name)} HEAD && git switch {self.b.develop}"],
+                "If step 1 stops with CONFLICT, edit the files, 'git add' them, run 'GIT_EDITOR=true git cherry-pick --continue', "
+                "and go on with step 2.",
+            )
+        return None
+
+    def in_integration(self) -> Problem | None:
+        """Whoever merges develop into integration takes every patch along, and gets no error from Git."""
+        git, rest = self.git, self.integration or ""
+        changed = set(git.paths("diff", "--no-renames", "--name-only", "-z", self.mirror or "", rest))
+        names, reverts, stuck, renew = [], [], [], []
+
+        for name, commit in self.patches.items():
+            own = self.own_commits(commit)[0]
+            before = len(reverts) + len(stuck)
+            for sha in own:
+                files = self.changes(sha)
+                if not files or not changed.issuperset(files) or not self.has(rest, sha) or self.has(self.mirror or "", sha):
+                    continue
+                tree, conflicts = git.carry(sha, f"{sha}^", rest)
+                if conflicts:
+                    stuck.append(sha)
+                else:
+                    rest = git.commit_tree(tree)
+                    reverts.append(sha)
+            if len(reverts) + len(stuck) > before:
+                names.append(name)
+                if any(git.is_ancestor(sha, self.integration or "") for sha in own):
+                    renew.append(self.bench.renewal(name))
+        if not names:
+            return None
+        text = (f"{', '.join(names)} is in {self.b.integration} too, so no build can leave it out. Somebody merged {self.b.develop} or "
+                "the patch there.")
+        if stuck:
+            return Problem(f"{text} Later changes build on it. See docs/fork/guide.md, 'Take a patch out of integration'")
+        return Problem(text, [
+            f"git switch {self.b.develop} && git merge --no-edit {self.b.integration}",
+            f"git switch {self.b.integration} && git revert --no-edit {' '.join(git.short(sha) for sha in reverts)}",
+            *([" && ".join(renew)] if renew else []),
+            # 'ours' keeps the patches in develop, which the revert would otherwise take out there too.
+            f"git switch {self.b.develop} && git merge --no-edit -s ours {self.b.integration}",
+        ])
+
+    def taken_back(self) -> Problem | None:
+        names = [name for name, commit in self.patches.items() if self.bench.taken_back(self.integration or "", commit)]
+        if not names:
+            return None
+        return Problem(
+            f"{self.b.integration} merged {', '.join(names)} and took it out again. Git takes it for merged, so a build leaves it out.",
+            [" && ".join([*(self.bench.renewal(name) for name in names), f"git switch {self.b.develop}"])],
+        )
+
+    def only_released(self) -> Problem | None:
+        """A hotfix is made on the release branch, and the bug comes back with the next rebuild if develop does not get it."""
+        git, b, develop = self.git, self.b, self.develop or ""
+        release = self.bench.find(b.release)
+        if release is None:
+            return None
+        rows = [row.split("\0") for row in git.lines(
+            "log", "--first-parent", "--reverse", "--format=%H%x00%P%x00%s", release, "--not", develop, self.integration or "")]
+        first = next((n for n, (_, parents, subject) in enumerate(rows) if " " in parents and subject.startswith("Release ")), None)
+        if first is None:  # Whatever is there is older than the workbench.
+            return None
+        known, missing = self.versions(develop), []
+        for sha, parents, subject in rows[first:]:
+            merge = " " in parents
+            if (merge or subject.startswith("Release ")) and missing:
+                break  # One fix at a time.
+            if not (merge and subject.startswith("Release ")):
+                missing += [commit for key, commit in self.versions(sha, f"^{sha}^").items() if key not in known and not self.has(develop, commit)]
+                if merge and missing:
+                    break
+        if not missing:
+            return None
+        picks = " ".join(git.short(sha) for sha in missing)
+        if all(self.fork_only(self.changes(sha)) for sha in missing):
+            steps = [f"git switch {b.integration} && git cherry-pick {picks}", f"git switch {b.develop} && git merge --no-edit {b.integration}"]
+        else:
+            steps = [f"git switch -c fix/<name> {b.mirror} && git cherry-pick {picks}", f"git switch {b.develop} && git cherry-pick {picks}"]
+        named = "; ".join(git.out("log", "-1", "--format=%h %s", sha) for sha in missing[:5])
+        return Problem(
+            f"{b.release} has work that {b.develop} does not have: {named}. After a hotfix, {b.develop} needs it too.", steps,
+            "If a step stops with CONFLICT, edit the files, 'git add' them, run 'GIT_EDITOR=true git cherry-pick --continue', "
+            "and go on with the next step.",
+        )
+
+    def strays(self) -> Problem | None:
+        """Compare develop with integration plus the patches that it has taken, without a checkout."""
+        git, integration, develop = self.git, self.integration or "", self.develop or ""
+        # What integration has and develop does not is waiting, not astray.
+        current, conflicts = git.merge_tree(develop, integration)
+        built, unknown = integration, set(conflicts)
+        newest = git.run("merge-base", develop, self.upstream, check=False).stdout.strip()
+        if newest and not git.is_ancestor(newest, integration):  # It came with a patch that starts from a newer upstream.
+            tree, conflicts = git.merge_tree(integration, newest)
+            built = git.commit_tree(tree)
+            unknown.update(conflicts)
+        in_develop = self.versions(develop)
+
+        def took(name: str, sha: str) -> str | None:
+            """The commit as develop has it, if it does."""
+            tree, conflicts = git.carry(f"{sha}^", sha, current)
+            if not conflicts and tree == git.out("rev-parse", f"{current}^{{tree}}"):
+                return sha
+            # The patch or develop has changed since then. Lines in common alone can also come from the same work done twice.
+            version = in_develop.get(git.out("log", "-1", "--format=%at %ae %s", sha))
+            if version and self.has_part_of(version):
+                return version
+            # Taken according to the history, but it does not apply: the content was settled by hand.
+            settled = conflicts and (git.is_ancestor(sha, develop) or f"- {sha}" in self.cherry(self.patches[name]))
+            return sha if settled else None
+
+        # A patch can have got more commits since develop took it.
+        commits = [(name, sha) for name, commit in self.patches.items() for sha in reversed(self.own_commits(commit)[0])]
+        with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:  # Read-only, so safe side by side.
+            has = list(pool.map(lambda pair: took(*pair), commits))
+        taken: dict[str, str] = {}
+        for (name, _), sha in zip(commits, has, strict=True):
+            if sha is None:
+                continue
+            tree, conflicts = git.carry(f"{sha}^", sha, built)
+            if conflicts:
+                # Somebody has settled this by hand in develop, so any content can be right. 'build' says how to go on.
+                unknown.update(self.changes(sha))
+            else:
+                built = git.commit_tree(tree)
+                taken[name] = self.patches[name]
+        # A build keeps the fork's own files as integration has them, also where a patch changes one.
+        paths = git.paths("diff", "--no-renames", "--name-only", "-z", built, current)
+        waiting = git.paths("diff", "--no-renames", "--name-only", "-z", integration, current)
+        own = self.fork_only([*paths, *waiting])
+        strays = sorted({path for path in paths if path not in own | unknown} | (own & set(waiting)))
+        if not strays:
+            return None
+        steps, by_hand = self.steps_for_strays(built, current, strays, taken)
+        return Problem(
+            f"{self.b.develop} has changes that are in no patch branch and not on {self.b.integration}: {some(strays)}. "
+            "The next rebuild would lose them.",
+            steps,
+            (f"By hand, as they build on other changes: {', '.join(by_hand)}. " if by_hand else "")
+            + f"The two numbers after 'git diff' are {self.b.develop} without and with these changes. "
+            "For a change that only this fork wants, see docs/fork/guide.md, 'Move work out of develop'.",
+        )
+
+    @functools.cache  # noqa: B019
+    def cherry(self, commit: str) -> list[str]:
+        return self.git.lines("cherry", self.develop or "", commit)
+
+    def has_part_of(self, commit: str) -> bool:
+        """Whether develop has lines of a commit that it cannot have from integration, so it took the commit and changed it."""
+        for path in self.changes(commit):
+            new, old, theirs, ours = (set(self.git.run("show", f"{side}:{path}", check=False).stdout.splitlines())
+                                      for side in (commit, f"{commit}^", self.integration, self.develop))
+            if any(line.strip() for line in (new - old - theirs) & ours):
+                return True
+        return False
+
+    def steps_for_strays(
+        self, built: str, current: str, strays: Sequence[str], taken: dict[str, str]
+    ) -> tuple[list[str], list[str]]:
+        """Commands that take each change out of develop to where it applies: integration, a new patch, or an old one."""
+        b = self.b
+        start = self.git.commit_tree(f"{built}^{{tree}}")
+        change = self.git.commit_tree(current, start)
+
+        def misfits(target: str) -> set[str]:
+            return set(self.git.merge_tree(self.git.commit_tree(f"{target}^{{tree}}", start), change)[1])
+
+        own = self.fork_only(strays)
+        fork_only = [path for path in strays if path in own]
+        rest = [path for path in strays if path not in own]
+        steps: list[str] = []
+
+        def step(switch: str, paths: Sequence[str], then: str, start: str = start) -> None:
+            files = shlex.join(paths)
+            # Not the two branches: integration can be ahead of develop, and a patch can touch the same file.
+            # The paths at the end keep other staged work out of the commit.
+            steps.append(f"git switch {switch} && git diff --binary --no-renames {self.git.short(start)} {self.git.short(change)} -- {files} "
+                         f"| git apply --3way --index && git commit -m '<what it does>' -- {files} && git switch {b.develop}{then}")
+
+        if fork_only:
+            step(b.integration, fork_only, f" && git merge --no-edit {b.integration}", self.integration or "")
+        held = misfits(b.mirror) if rest else set()
+        fresh = [path for path in rest if path not in held]
+        if fresh:
+            step(f"-c fix/<name> {b.mirror}", fresh, "  # one such branch for each change; do not cherry-pick it, develop has it")
+        rest = [path for path in rest if path in held]
+        for name, commit in taken.items():  # A change of lines that a patch brought belongs to that patch.
+            touched = set(self.git.paths("diff", "--no-renames", "--name-only", "-z", f"{b.mirror}...{commit}")) & set(rest)
+            fitting = [path for path in rest if path in touched - misfits(commit)] if touched else []
+            if fitting:
+                step(shlex.quote(name), fitting, "")
+                rest = [path for path in rest if path not in fitting]
+        fitting = [path for path in rest if path not in misfits(b.integration)] if rest else []
+        if fitting:  # It builds on lines that only the fork has.
+            step(b.integration, fitting, f" && git merge --no-edit {b.integration}")
+        return steps, [path for path in rest if path not in fitting]
 
 
 class Staged:
@@ -2009,13 +2290,7 @@ def dispatch(args: argparse.Namespace) -> int:
     bench = Workbench.open(Path.cwd(), args.command)
     code = run_operation(bench, args)
     if args.command in ("status", "sync", "build", "release") and not getattr(args, "abort", False):
-        bench.warn_of_patches_in_integration()
-        problem = bench.merged_by_hand()
-        if problem:
-            warn(problem)
-        else:
-            bench.warn_of_unchecked_integration()
-            bench.warn_of_strays()
+        Repairs(bench).show()
     return code
 
 

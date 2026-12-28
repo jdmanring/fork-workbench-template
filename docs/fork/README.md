@@ -4,6 +4,8 @@ This project is a fork of another project, which is called **upstream**. This pa
 
 ## Before you edit a file
 
+NEVER edit a file while `git branch --show-current` says `develop` or `main`.
+
 Several jobs? Do them one at a time, each on a **new branch of its own**, and commit before you start the next. A bug fix never goes on the branch of a README correction. Find the job here, and run its first command **before** the first edit:
 
 | You were asked to | First command | Then follow |
@@ -18,7 +20,7 @@ Several jobs? Do them one at a time, each on a **new branch of its own**, and co
 | Send a change to upstream | `python3 tooling/workbench.py check --ready fix/thing` | [Filing guide](filing-guide.md) |
 | Deal with an error or a warning | `python3 tooling/workbench.py status` | [Runbook](runbook.md) |
 
-`tooling/workbench.py` is on `develop`: run `git switch develop` first. NEVER edit a file while `git branch --show-current` says `develop` or `main`.
+`tooling/workbench.py` is on `develop`: run `git switch develop` first.
 
 ## Rules
 
@@ -26,7 +28,7 @@ Several jobs? Do them one at a time, each on a **new branch of its own**, and co
 2. **One direction.** Upstream comes in through `sync` alone. Then `integration` is merged into `develop`, and `release` merges `develop` into `main`. NEVER run `git merge` or `git pull` with an upstream branch. NEVER merge `develop` into `integration`, or either one into a patch branch. NEVER rebase a patch onto either one.
 3. **Hands off.** NEVER commit to `upstream-mirror`, `candidate`, `workbench/*` or `main`. The script moves them. The one exception is a [hotfix](guide.md#hotfix) on `main`.
 4. **Where you stand.** A patch branch has neither the script nor these pages, because upstream does not have them. Run `git switch develop` to use the script. To read a page from any branch: `git show develop:docs/fork/guide.md`.
-5. **Finished means exit status 0 and no `warning:`.** If the last lines of the output are numbered steps, do them as they are. Otherwise search the [runbook](runbook.md) for the message.
+5. **Finished means exit status 0 and no `warning:`.** If the last lines of the output are numbered steps, do them as they are, and run `status` again until it prints no `warning:`. Otherwise search the [runbook](runbook.md) for the message.
 6. **Prove it.** Before you say that a job is done, run `git switch develop` and `python3 tooling/workbench.py status`, and copy its output into your report. After a release, `develop -> main` MUST say `0 commits waiting`, and `git tag --points-at main` MUST name the release. NEVER report a step that you did not run.
 7. **Gates.** A gate is a test that must pass before a branch moves. NEVER weaken or skip one to get past it. Repair the cause.
 

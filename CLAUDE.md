@@ -28,6 +28,7 @@ There is no build step and no dependency. The script itself cannot run in this c
 - `Git` runs git in one directory, with literal path arguments.
 - `Workbench` holds one method per command. `run_gates` is the only place that runs gate commands.
 - `Staged` is the primitive under `sync`, `build` and `release`: a branch `workbench/<operation>` and a worktree under the user cache directory, where a merge is prepared, checked, and only then promoted with `move_branch`. There is no state file. The branch existing means that an operation is in progress, and `resume` derives what was merged from the history.
+- `Repairs` finds what careless work left behind, such as a merge in the wrong direction, and prints the commands that put it right. It runs after `status`, `sync`, `build` and `release`. Each check returns a `Problem`, and only the first one with steps is shown, because its steps change what the next check sees. It compares content in memory (`Git.carry`) and never writes a branch.
 - `merge_commit` puts protected paths back before it counts conflicts, so a conflict in a protected file never reaches the user.
 
 Properties that a change must keep:

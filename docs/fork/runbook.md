@@ -20,8 +20,8 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 | `is not a commit` | The name after `gates` is no branch, tag or commit of this clone. `git branch --all` lists the branches |
 | `branch ... does not exist here or on origin` | For `main`: [Release](guide.md#release). For another branch: `git fetch origin`, or the fork is [not set up](walkthrough.md#2-set-up-the-branches) |
 | `remote ... does not exist` | `git remote add upstream <address of the original project>` |
-| `another sync is running` | Also for `build` and `release`. Wait for the other run, or stop it. After a crash there is nothing to clean up. |
-| `already waiting` | An earlier attempt was not finished. Use `--continue` or `--abort`. |
+| `another sync is running in this repository` | Also for `build` and `release`. Wait for the other run, or stop it. After a crash there is nothing to clean up. |
+| `is already waiting in` | An earlier attempt was not finished. Use `--continue` or `--abort`. |
 | `is in progress`, after `no sync` | There is nothing to continue. Run the command without `--continue` |
 | `that this clone lacks` | Someone else, or the scheduled sync, has published first. Run `git fetch origin`, then update your branch. |
 
@@ -39,11 +39,11 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 | `candidate was not touched` | A build failed. The `RESULT` line names the patch that causes it. Repair it in its own branch, and build again |
 | `conflicts in ... Resolve and commit in` | From `build --resolve`. Resolve and commit in the folder named, then run `build` again |
 | `the build is incomplete, these patches were left out` | `candidate` was made without them. The line `LEFT OUT` above says why. For a conflict, do the numbered steps. NEVER rebase the patch onto `integration` instead. Other ways: [Rebuild from the patches](guide.md#rebuild-from-the-patches) |
-| `contains commits of the fork, so upstream cannot take it` | The patch branch was started from `integration` or `develop`, or rebased onto one of them. Do the numbered step. Without one, `integration` or `develop` was merged into the patch: make a new branch from `upstream-mirror` and cherry-pick the commits that belong to the patch |
+| `contains commits of the fork, so upstream cannot take it` | The patch branch was started from `integration` or `develop`, or one of them was merged into it. Do the numbered steps: they copy its own commits to a new start, and move the branch there. If the message asks which commits belong to it, look at each with `git show <commit>`, and put the right ones into step 1 |
 | `changed tracked files` | The gate edits files, usually a lockfile. Use a command that only verifies. |
 | `made or checked out another commit` | The gate ran `git commit` or `git checkout`. Remove that from the command. |
 | `no result within N s` | The gate hung, or needs a higher `timeout`. |
-| `develop has taken commits of upstream without sync` | Somebody ran `git merge` or `git pull` with an upstream branch. Do the numbered steps. Then compare each file that is `protected` in `workbench.toml`: `git diff integration develop -- <file>`. If there is a difference, or the merge stopped with `CONFLICT` in that file, take the fork's version: `git checkout integration -- <file>`, then `git commit -m "Restore the fork's files"` |
+| `develop has taken commits of upstream without sync` | Somebody ran `git merge` or `git pull` with an upstream branch. Do the numbered steps. If the merge had changed files of the fork, the first step puts them back |
 | `this merge deletes N of M files` | Look at the waiting folder. Continue with `--continue --allow-deletions`, or drop it with `--abort`. |
 | `rewrote its history` | Compare with `git log --oneline --left-right upstream-mirror...upstream/main`. If the commits marked `<` are yours, someone committed to the mirror: move them to a patch branch. Otherwise ask upstream why, then use `--allow-rewrite`. |
 | `has commits that 'build' did not make` | Someone worked on `candidate`. Rename that branch, move the commits to patch branches, and build again. |
@@ -62,13 +62,22 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 
 ## A warning after a command that succeeded
 
+Do the numbered steps as they are, one after the other. Put a name for `<name>`, and a commit message for `<what it does>`. Then run `python3 tooling/workbench.py status` again, until it prints no `warning:`. It shows one repair at a time, because each one changes the next.
+
 | Message | Do this |
 |---|---|
+| `changed on develop, and not committed` | Files were edited on a branch that is no place for it. The steps take the edits to a new branch and commit them there. If the message says `do not fit on`, they build on what only `develop` has: commit them, and `status` then says where they belong |
+| `on upstream-mirror is not of upstream` | Somebody committed to `upstream-mirror`, which has to be exactly what upstream has. The step gives the commits a patch branch and puts the mirror back |
+| `cannot tell whether careless work was left behind` | The command itself has done its work. The rest of the message says what Git could not read, such as a branch without a common history with upstream |
+| `has stopped in this checkout` | A `git merge`, `cherry-pick`, `revert` or `rebase` met a conflict, and nobody has finished it. Finish it, or drop it with the command shown |
+| `changed the same lines in` | `develop` and `integration` have different text in the same place. Merge `integration` into `develop`, and keep what both want. Until then a rebuild would take the text of `integration` alone |
+| `reverted a merge of develop or of a patch` | Somebody merged the wrong branch into `integration` and undid that with `git revert`. The next merge of `integration` would undo the same work in `develop`. The steps let `develop` keep it |
+| `has work that develop does not have` | A [hotfix](guide.md#hotfix) is on `main` alone, so the bug is still in `develop`. The steps make it a patch and give it to `develop` |
 | `is in integration too` | Somebody merged `develop` or a patch into `integration`. Do the numbered steps. `develop` keeps the patch. For more: [Take a patch out of integration](guide.md#take-a-patch-out-of-integration) |
-| `merged ... and took it out again` | Git takes this patch for merged, so no build adds it. Run the command at the end of the message. If the branch is on GitHub: `git push --force-with-lease origin fix/thing` |
+| `merged ... and took it out again` | Git takes this patch for merged, so no build adds it. Do the numbered step, which renews its commits. If the branch is on GitHub: `git push --force-with-lease origin fix/thing` |
 | `the fork lost its own text in` | A conflict was settled with upstream's text alone. The message shows the lines that the fork had there. Put back what is still wanted, as [fork-only work](guide.md#do-fork-only-work), before you release |
-| `in no patch branch and not on integration` | Somebody made a change on `develop` itself. Nothing is lost yet. Do the numbered steps, with a name and a message of your own. If a file holds more than one change, see [Move work out of develop](guide.md#move-work-out-of-develop) |
-| `integration has taken commits of upstream without sync` | Somebody ran `git merge` or `git pull` with an upstream branch on `integration`. Do the numbered steps, the second one only if the first passes. If the message names protected files, put the fork's version back first: `git checkout <commit named> -- <file>` on `integration`, and commit |
+| `in no patch branch and not on integration` | Somebody made a change on `develop` itself. Nothing is lost yet. Do the numbered steps. If a file holds more than one change, or the message says `By hand`, see [Move work out of develop](guide.md#move-work-out-of-develop) |
+| `integration has taken commits of upstream without sync` | Somebody ran `git merge` or `git pull` with an upstream branch on `integration`. Do the numbered steps, `git tag` only if the gates pass. If the merge had changed files of the fork, the first step puts them back |
 | `no LKG tag was made` | A gate was skipped, so `rollback` cannot return to this state. Run `gates integration`. If it passes, tag the state: `git tag LKG-<name> integration` |
 | `was NOT pushed` | `integration` is published and `upstream-mirror` is not. [A push failed](#a-push-failed) |
 | `could not delete all of` | Delete the folder named. A gate has left files there that you may not change; `chmod -R u+w <folder>` helps |
@@ -96,7 +105,7 @@ What `check` writes in the column Notes is explained in [Keep patches applicable
 | `has an unknown setting` | A misspelling. The message lists the names that exist |
 | `must be a non-empty ...`, `must be a table` | The value has the wrong type. [Settings](guide.md#settings) has an example of each |
 | `write each gate as a [[gate]] section` | Two pairs of brackets, and `gate`, not `gates` |
-| `checks nothing` | The gate runs `true`, `echo` or the like. Without the project's tests, use the command that builds it. If that fails too, find out why first: [Write good gates](guide.md#write-good-gates) |
+| `checks nothing, so` | The gate runs `true`, `echo` or the like. Without the project's tests, use the command that builds it. If that fails too, find out why first: [Write good gates](guide.md#write-good-gates) |
 | `two gates have the same name`, `two entries of [branches] name the same branch` | Give each its own name |
 | `is no plain name` | The commands that the script prints contain this name, and a shell would read more into it. Rename the branch or remote |
 | `[patches]: forbidden pattern` | The regular expression is not valid. The message says where |

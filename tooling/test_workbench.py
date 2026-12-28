@@ -778,6 +778,23 @@ class PatchCase(ForkCase):
         self.git("switch", "-q", before)
         return sha
 
+    def follow_steps(self, output: str) -> None:
+        steps = re.findall(r"^  \d\. (.+)$", output, re.MULTILINE)
+        self.assertNotEqual(steps, [], output)
+        for step in steps:
+            step = step.partition("  # ")[0].replace("<name>", "found").replace("<what it does>", "Say what it does")
+            done = subprocess.run(["bash", "-e", "-c", step], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+            self.assertEqual(done.returncode, 0, step + done.stdout + done.stderr)
+
+    def settle(self) -> list[str]:
+        """Do what status prints until it prints no more. Returns the warnings."""
+        seen = []
+        while "warning:" in (output := self.ok("status")):
+            seen.append(output.partition("warning: ")[2])
+            self.assertLess(len(seen), 6, output)
+            self.follow_steps(output)
+        return seen
+
     def checked(self, *args: str) -> dict[str, dict]:
         _, output = self.tool("check", "--json", *args)
         return {p["branch"]: p for p in json.loads(output)["patches"]}
@@ -1221,12 +1238,23 @@ class RemoveTest(PatchCase):
 class PatchInIntegrationTest(PatchCase):
     """The printed steps take patches out of integration again, and leave develop as it is."""
 
-    def follow(self, output: str) -> None:
-        steps = re.findall(r"^  \d\. (.+)$", output, re.MULTILINE)
-        self.assertNotEqual(steps, [], output)
-        for step in steps:
-            done = subprocess.run(["bash", "-e", "-c", step], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
-            self.assertEqual(done.returncode, 0, step + done.stdout + done.stderr)
+    def test_a_second_time(self) -> None:
+        self.git("tag", "LKG-start", "integration")
+        self.env["GIT_COMMITTER_DATE"] = "2026-01-01T00:00:00Z"
+        self.patch("fix/a", {"a.txt": "x\n"})
+        del self.env["GIT_COMMITTER_DATE"]
+        self.git("switch", "-q", "develop")
+        self.git("cherry-pick", "upstream-mirror..fix/a")
+        for source in ("fix/a", "develop", "fix/a"):
+            with self.subTest(source):
+                self.git("switch", "-q", "integration")
+                self.git("merge", "-q", "--no-ff", "--no-edit", source)
+                self.git("switch", "-q", "develop")
+                output = self.ok("status")
+                self.assertIn("in integration too", output)
+                self.follow_steps(output)
+                self.assertNotIn("warning:", self.ok("status"))
+                self.assertIn("develop has the same content", self.ok("build"))
 
     def test_however_they_got_there(self) -> None:
         ways = {
@@ -1263,7 +1291,7 @@ class PatchInIntegrationTest(PatchCase):
                         before = self.git("rev-parse", "develop^{tree}")
                         output = self.ok("status")
                         self.assertIn("in integration too", output)
-                        self.follow(output)
+                        self.follow_steps(output)
                         self.assertNotIn("warning:", self.ok("status"))
                         self.assertEqual(self.git("rev-parse", "develop^{tree}"), before)
                         files = self.git("ls-tree", "--name-only", "integration").split()
@@ -1320,10 +1348,7 @@ class OwnConflictTest(PatchCase):
                         self.git("cherry-pick", f"{start}..{name}")
                     output = self.ok("status")
                     self.assertIn(f"warning: {name} contains commits of", output)
-                    step = re.search(r"^  1\. (.+)$", output, re.MULTILINE)
-                    self.assertIsNotNone(step)
-                    done = subprocess.run(["bash", "-e", "-c", step[1]], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
-                    self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                    self.follow_steps(output)
                     self.assertNotIn("warning:", self.ok("status"))
                     self.assertEqual(self.git("rev-list", "--count", f"upstream-mirror..{name}"), "2")
 
@@ -1365,6 +1390,243 @@ class RememberedTest(PatchCase):
         self.assertIn("of develop", text)
 
 
+class RepairTest(PatchCase):
+    """What careless work leaves behind, repaired with nothing but the printed steps."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.git("branch", "-f", "main", "upstream-mirror")
+        self.git("switch", "-q", "develop")
+
+    def halfway(self, *command: str) -> None:
+        done = subprocess.run(["git", *command], cwd=self.fork, env=self.env, capture_output=True, check=False)
+        self.assertNotEqual(done.returncode, 0)
+
+    def test_edits_on_develop_get_a_branch(self) -> None:
+        (self.fork / "app.txt").write_text("mine\n")
+        (self.fork / "new.txt").write_text("mine\n")
+        self.git("add", "new.txt")
+        self.assertRegex(self.settle()[0], "^app.txt, new.txt changed on develop, and not committed")
+        self.assertEqual(self.git("branch", "--show-current"), "develop")
+        self.assertEqual(self.git("diff", "--name-only", "upstream-mirror", "fix/found").split(), ["app.txt", "new.txt"])
+
+    def test_edits_that_belong_to_the_fork_start_from_integration(self) -> None:
+        (self.fork / "README.md").write_text("mine\n")
+        self.assertIn("git switch -c fork/<name> integration", self.settle()[0])
+        self.assertEqual(self.git("diff", "--name-only", "integration", "fork/found"), "README.md")
+
+    def test_edits_that_fit_nowhere_else_are_committed_first(self) -> None:
+        self.commit({"app.txt": "1\nstray\n"}, "stray")
+        (self.fork / "app.txt").write_text("1\nstray, and more\n")
+        self.assertIn("do not fit on upstream-mirror", self.settle()[0])
+        self.assertEqual(self.show("fix/found:app.txt"), "1\nstray, and more")
+
+    def test_edits_elsewhere_are_not_named(self) -> None:
+        self.git("switch", "-q", "integration")
+        (self.fork / "README.md").write_text("mine\n")
+        self.assertNotIn("warning:", self.ok("status"))
+
+    def test_a_stopped_command_comes_first(self) -> None:
+        self.patch("fix/a", {"app.txt": "a\n"})
+        self.commit({"app.txt": "b\n"}, "stray")
+        for command in (("merge", "fix/a"), ("cherry-pick", "fix/a")):
+            with self.subTest(command[0]):
+                self.halfway(*command)
+                output = self.ok("status")
+                self.assertIn(f"warning: A 'git {command[0]}' has stopped", output)
+                self.assertEqual(output.count("warning:"), 1)
+                (self.fork / "app.txt").write_text("a and b\n")
+                self.git("add", "app.txt")
+                self.git(command[0], "--abort")
+
+    def test_the_same_lines_on_develop_and_integration(self) -> None:
+        """In silence, the rebuild would take the text of integration, and the text of develop would be lost."""
+        self.commit({"README.md": "of develop\n"}, "stray")
+        self.git("switch", "-q", "integration")
+        self.commit({"README.md": "of integration\n"}, "own")
+        self.git("switch", "-q", "develop")
+        output = self.ok("status")
+        self.assertIn("warning: develop and integration changed the same lines in README.md", output)
+        self.halfway("merge", "--no-edit", "integration")
+        (self.fork / "README.md").write_text("of integration\nof develop\n")
+        self.git("add", "README.md")
+        self.git("commit", "-q", "--no-edit")
+        self.assertIn("in no patch branch", self.settle()[0])
+        self.assertEqual(self.show("integration:README.md"), "of integration\nof develop")
+        self.assertIn("develop has the same content", self.ok("build"))
+
+    def test_a_reverted_merge_does_not_reach_develop(self) -> None:
+        self.commit({"README.md": "of develop\n"}, "stray")
+        self.git("switch", "-q", "integration")
+        self.git("merge", "-q", "--no-ff", "--no-edit", "develop")
+        self.git("revert", "--no-edit", "-m", "1", "HEAD")
+        self.git("switch", "-q", "develop")
+        self.assertIn("integration reverted a merge of develop", self.settle()[0])
+        self.assertEqual(self.show("develop:README.md"), "of develop")
+        self.assertEqual(self.show("integration:README.md"), "of develop")
+
+    def test_a_reverted_merge_from_the_history_of_develop(self) -> None:
+        """integration was moved forward to develop, so the merge that it reverted brought its own work."""
+        self.commit({"mine.txt": "x\n"}, "stray")
+        self.git("switch", "-q", "integration")
+        self.commit({"README.md": "own\n"}, "own")
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.git("switch", "-q", "integration")
+        self.git("merge", "-q", "--ff-only", "develop")
+        self.git("revert", "--no-edit", "-m", "1", "HEAD")
+        self.git("switch", "-q", "develop")
+        self.assertIn("integration reverted a merge of develop", self.settle()[0])
+        self.assertEqual(self.show("develop:README.md"), "own")
+        self.assertEqual(self.show("integration:README.md"), "own")
+
+    def test_a_fork_branch_that_integration_took_back_on_purpose(self) -> None:
+        self.git("switch", "-q", "-c", "fork/a", "integration")
+        self.commit({"README.md": "own\n"}, "own")
+        self.git("switch", "-q", "integration")
+        self.git("merge", "-q", "--no-ff", "--no-edit", "fork/a")
+        self.git("revert", "--no-edit", "-m", "1", "HEAD")
+        self.git("switch", "-q", "develop")
+        self.assertNotIn("warning:", self.ok("status"))
+
+    def test_lines_in_common_do_not_make_a_patch_a_part_of_develop(self) -> None:
+        """Otherwise the lines that only the patch has look like lines that develop removed."""
+        self.commit({"app.txt": "1\nstray\n"}, "stray")
+        self.patch("fix/a", {"app.txt": "1\nstray\nmore\n"})
+        self.settle()
+        self.assertEqual(self.show("fix/a:app.txt"), "1\nstray\nmore")
+
+    def test_work_on_lines_that_only_integration_has_goes_there(self) -> None:
+        self.git("switch", "-q", "integration")
+        self.commit({"app.txt": "1\nown\n"}, "own")
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.commit({"app.txt": "1\nown, and more\n"}, "stray")
+        self.settle()
+        self.assertEqual(self.show("integration:app.txt"), "1\nown, and more")
+
+    def test_a_commit_on_the_mirror_gets_a_branch(self) -> None:
+        clean = self.sha("upstream-mirror")
+        self.git("switch", "-q", "upstream-mirror")
+        self.commit({"mine.txt": "x\n"}, "in the wrong place")
+        self.git("switch", "-q", "develop")
+        self.assertIn("1 commit on upstream-mirror is not of upstream", self.settle()[0])
+        self.assertEqual(self.sha("upstream-mirror"), clean)
+        self.assertEqual(self.git("diff", "--name-only", "upstream-mirror", "fix/found"), "mine.txt")
+        self.ok("sync")
+
+    def test_a_rewritten_upstream_is_not_taken_for_a_commit_on_the_mirror(self) -> None:
+        self.upstream({"old.txt": "x\n"})
+        self.ok("sync")
+        self.git("reset", "-q", "--hard", "HEAD~1", cwd=self.up)
+        self.upstream({"new.txt": "x\n"})
+        self.git("fetch", "-q", "upstream")
+        self.assertNotIn("not of upstream", self.ok("status"))
+
+    def test_a_patch_that_changed_after_develop_took_it(self) -> None:
+        """What only the new version has is not something that develop deleted."""
+        self.patch("fix/a", {"app.txt": "1\na\n"})
+        self.git("cherry-pick", "fix/a")
+        self.git("switch", "-q", "fix/a")
+        (self.fork / "app.txt").write_text("1\na\nmore\n")
+        (self.fork / "new.txt").write_text("x\n")
+        self.git("add", ".")
+        self.git("commit", "-q", "--amend", "--no-edit")
+        self.git("switch", "-q", "develop")
+        self.assertNotIn("warning:", self.ok("status"))
+        self.commit({"mine.txt": "x\n"}, "stray")
+        self.assertRegex(self.settle()[0], "not on integration: mine.txt\\. ")
+
+    def test_changes_inside_a_merge_move_with_the_patch(self) -> None:
+        self.patch("fix/a", {"a.txt": "x\n"})
+        self.git("switch", "-q", "fix/a")
+        self.git("merge", "-q", "--no-commit", "--no-ff", "develop")
+        self.commit({"hidden.txt": "x\n"}, "Merge develop, and more")
+        self.git("switch", "-q", "develop")
+        self.settle()
+        self.assertEqual(self.git("diff", "--name-only", "upstream-mirror", "fix/a").split(), ["a.txt", "hidden.txt"])
+
+    def test_copies_of_the_fork_s_own_commits_in_a_patch(self) -> None:
+        """A rebase onto integration and back copies them. The originals must stay in integration."""
+        self.git("switch", "-q", "integration")
+        self.commit({"README.md": "own\n"}, "own")
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--no-edit", "integration")
+        before = self.sha("integration")
+        self.patch("fix/a", {"a.txt": "x\n"})
+        self.upstream({"u.txt": "x\n"})
+        self.git("fetch", "-q", "upstream")
+        self.env["GIT_COMMITTER_DATE"] = "2026-01-01T00:00:00Z"
+        self.git("rebase", "-q", "integration", "fix/a")
+        self.git("rebase", "-q", "upstream/main", "fix/a")
+        self.git("switch", "-q", "develop")
+        self.assertIn("fix/a contains commits of the fork", self.settle()[0])
+        self.assertEqual(self.sha("integration"), before)
+        self.assertEqual(self.git("diff", "--name-only", "upstream-mirror", "fix/a"), "a.txt")
+
+    def test_a_protected_file_in_a_patch_is_not_safe_there(self) -> None:
+        """A build keeps the version of integration, whatever the patch says."""
+        self.patch("fix/a", {"README.md": "better\n", "a.txt": "x\n"})
+        self.git("merge", "-q", "--no-edit", "-X", "theirs", "fix/a")
+        self.assertRegex(self.settle()[0], "not on integration: README.md\\. ")
+        self.assertEqual(self.show("integration:README.md"), "better")
+        self.assertIn("develop has the same content", self.ok("build"))
+
+    def test_two_commits_with_the_same_subject(self) -> None:
+        self.patch("fix/a", {"a.txt": "x\n"})
+        self.git("cherry-pick", "fix/a")
+        self.git("branch", "-D", "fix/a")
+        self.env["GIT_AUTHOR_DATE"] = "2026-01-01T00:00:00Z"
+        self.patch("fix/a", {"b.txt": "x\n"})
+        self.assertRegex(self.settle()[0], "not on integration: a.txt\\. ")
+
+    def test_a_moved_patch_leaves_out_what_upstream_has(self) -> None:
+        self.patch("fix/a", {"a.txt": "x\n"}, start="develop")
+        self.git("switch", "-q", "fix/a")
+        self.commit({"b.txt": "x\n"}, "more")
+        self.upstream({"a.txt": "x\n"})
+        self.git("switch", "-q", "develop")
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.settle()
+        self.assertEqual(self.git("diff", "--name-only", "upstream-mirror", "fix/a"), "b.txt")
+
+    def test_develop_on_a_newer_upstream_without_a_merge(self) -> None:
+        """What upstream brought is no work of the fork, and must not be made into a patch."""
+        self.upstream({"theirs.txt": "x\n"})
+        self.git("fetch", "-q", "upstream")
+        for how in ("rebase", "reset"):
+            with self.subTest(how):
+                self.git("reset", "-q", "--hard", "integration")
+                self.commit({"mine.txt": "x\n"}, "stray")
+                if how == "rebase":
+                    self.git("rebase", "-q", "upstream/main")
+                else:
+                    self.git("reset", "-q", "--hard", "upstream/main")
+                    self.git("merge", "-q", "--no-edit", "integration")
+                output = self.ok("status")
+                self.assertIn("warning: develop has taken commits of upstream without sync", output)
+                self.assertNotIn("theirs.txt", output)
+                self.assertIn("develop has taken commits of upstream", self.fails("release", "--tag", "v1"))
+
+    def test_a_patch_on_a_newer_upstream_brings_it_along(self) -> None:
+        """The guide has a patch rebased onto upstream/main, and build adds it like that."""
+        self.upstream({"theirs.txt": "x\n"})
+        self.git("fetch", "-q", "upstream")
+        self.patch("fix/a", {"a.txt": "x\n"}, start="upstream/main")
+        self.git("merge", "-q", "--no-edit", "fix/a")
+        self.assertNotIn("warning:", self.ok("status"))
+        self.commit({"mine.txt": "x\n"}, "stray")
+        self.assertRegex(self.settle()[0], "not on integration: mine.txt\\. ")
+
+    def test_a_patch_that_develop_was_moved_forward_to(self) -> None:
+        self.patch("fix/a", {"a.txt": "x\n"}, start="develop")
+        self.git("merge", "-q", "--ff-only", "fix/a")
+        output = self.ok("status")
+        self.assertRegex(output, "Which of these commits belong to it: .*patch fix/a")
+        self.assertIn("cherry-pick <those that belong to it", output)
+
+
 class StrayStepsTest(PatchCase):
     """What the warning prints is run as it is, so it has to work for every kind of change."""
 
@@ -1396,25 +1658,13 @@ class StrayStepsTest(PatchCase):
                 # Upstream moves on in the same file, and develop does not have that yet.
                 self.upstream({"long.txt": "".join(f"{n}\n" for n in range(30)) + f"long.txt\nnew {number}\n"})
                 self.ok("sync")
-                (self.fork / "other.txt").write_text("not done yet\n")
-                self.git("add", "other.txt")
                 self.follow_steps(self.ok("status"))
-                self.assertEqual(self.git("status", "--short"), "A  other.txt")
-                self.git("rm", "-q", "-f", "other.txt")
                 self.assertNotIn("warning:", self.ok("status"))
                 branch = "fix/found" if files else "fix/a"
                 self.assertEqual(self.git("diff", "--no-renames", "--name-only", f"upstream-mirror...{branch}").split(), files or ["a.txt", "long.txt"])
                 self.assertNotIn(f"-new {number}", self.git("diff", f"upstream-mirror...{branch}"))
                 self.git("merge", "-q", "--no-edit", "integration")
                 self.assertIn("develop has the same content", self.ok("build"))
-
-    def follow_steps(self, output: str) -> None:
-        steps = re.findall(r"^  \d\. (.+)$", output, re.MULTILINE)
-        self.assertNotEqual(steps, [], output)
-        for step in steps:
-            step = step.partition("  # ")[0].replace("<name>", "found").replace("<what it does>", "Say what it does")
-            done = subprocess.run(["bash", "-e", "-c", step], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
-            self.assertEqual(done.returncode, 0, step + done.stdout + done.stderr)
 
 
 class StrayTest(PatchCase):
@@ -1577,9 +1827,7 @@ class TakenBackTest(PatchCase):
         self.git("revert", "--no-edit", "-m", "1", "HEAD")
         self.git("switch", "-q", "develop")
         old = self.sha(name)
-        printed = re.search(r"To renew it: (.+)$", self.ok("status"), re.MULTILINE)
-        self.assertIsNotNone(printed)
-        self.shell(printed[1])
+        self.assertIn("took it out again", self.settle()[-1])
         self.assertFalse((self.fork / "pwned").exists())
         self.assertNotEqual(self.sha(name), old)
 
@@ -1702,6 +1950,53 @@ class HotfixTest(PatchCase):
         self.assertEqual(self.checked()["fix/thing"]["in_develop"], "yes")
         self.ok("release", "--tag", "v1.5")
         self.assertEqual(self.git(*files, "main", "--", "hot.txt", "waiting.txt").split(), ["hot.txt", "waiting.txt"])
+
+
+    def hotfix(self, files: dict[str, str | None], *merge: str) -> None:
+        self.git("switch", "-q", "-c", "hotfix/a", "main")
+        self.commit(files, "Fix it")
+        self.commit({"second.txt": "x\n"}, "And its test")
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--no-edit", *merge, "hotfix/a")
+        self.git("switch", "-q", "develop")
+
+    def released(self) -> None:
+        self.git("branch", "-f", "main", "upstream-mirror")
+        self.git("switch", "-q", "main")
+        self.commit({"before.txt": "x\n"}, "from before the workbench")
+        self.git("switch", "-q", "develop")
+        self.ok("release", "--tag", "v1")
+        self.commit({"README.md": "waiting\n"}, "not released yet")
+        self.settle()
+        self.assertNotIn("warning:", self.ok("status"))
+
+    def test_a_forgotten_hotfix_is_brought_to_develop(self) -> None:
+        for merge in ("--no-ff", "--ff-only"):
+            with self.subTest(merge):
+                if merge == "--ff-only":
+                    self.doCleanups()
+                    self.setUp()
+                self.released()
+                self.hotfix({"app.txt": "fixed\n"}, merge)
+                self.assertIn("main has work that develop does not have: ", self.settle()[0])
+                self.assertEqual(self.show("develop:app.txt"), "fixed")
+                self.assertEqual(self.git("diff", "--name-only", "upstream-mirror", "fix/found").split(), ["app.txt", "second.txt"])
+                self.assertIn("develop has the same content", self.ok("build"))
+
+    def test_a_forgotten_hotfix_of_the_fork_s_own_files(self) -> None:
+        self.released()
+        self.git("switch", "-q", "main")
+        self.commit({"workbench.toml": (self.fork / "workbench.toml").read_text() + "# x\n"}, "Fix it")
+        self.git("switch", "-q", "develop")
+        self.assertIn("main has work that develop does not have: ", self.settle()[0])
+        self.assertIn("# x", self.show("integration:workbench.toml"))
+
+    def test_a_hotfix_that_develop_took_back_is_not_named(self) -> None:
+        self.released()
+        self.hotfix({"app.txt": "fixed\n"}, "--no-ff")
+        self.settle()
+        self.git("revert", "--no-edit", "HEAD", "HEAD~1")
+        self.assertNotIn("main has work", self.ok("status"))
 
 
 class ReleaseTest(ForkCase):
@@ -1877,6 +2172,7 @@ class CheckedTest(CloneTest):
         self.upstream({"app.txt": "2\n"})
         before = self.published("integration"), self.published("upstream-mirror")
         commit, tree = self.gates_job()
+        self.assertIn("warning: cannot tell whether careless work was left behind", self.ok("status"))
         self.fails("sync", "--to", commit, "--checked", tree, "--push", cwd=self.other)
         # The same when the repository on the other side knows the commit, as GitHub does for forks.
         self.git("push", "-q", str(self.up), f"{commit}:refs/heads/of-a-fork")
@@ -2204,10 +2500,19 @@ class DocsTest(unittest.TestCase):
         def words(part: str) -> list[str]:
             return re.findall(r"[a-z0-9_]+", part.lower())
 
-        runbook = f" {' '.join(words((self.ROOT / 'docs/fork/runbook.md').read_text(encoding='utf-8')))} "
-        for node in ast.walk(ast.parse(TOOL.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("WorkbenchError", "StoppedForUser", "warn"):
-                parts = [words(part) for part in text(node.args[0]).split("\0")]
+        page = (self.ROOT / "docs/fork/runbook.md").read_text(encoding="utf-8")
+        # Only the column with the messages: in the rest, three words in a row are there by chance.
+        runbook = "".join(f" {' '.join(words(row))} |" for row in re.findall(r"^\|(.+?) \|", page, re.MULTILINE))
+        code = ast.parse(TOOL.read_text(encoding="utf-8"))
+        messages = [node.args[0] for node in ast.walk(code) if isinstance(node, ast.Call)
+                    and getattr(node.func, "id", "") in ("WorkbenchError", "StoppedForUser", "warn", "Problem")]
+        repairs = next(node for node in code.body if isinstance(node, ast.ClassDef) and node.name == "Repairs")
+        messages += [node.value for node in ast.walk(repairs) if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "text"]
+        for node in messages:
+            # One that starts with another message only adds to it.
+            adds = isinstance(node, ast.JoinedStr) and getattr(getattr(node.values[0], "value", None), "id", "") in ("text", "problem")
+            if not adds and (message := text(node)):
+                parts = [words(part) for part in message.split("\0")]
                 runs = [" ".join(part[i:i + 3]) for part in parts for i in range(max(1, len(part) - 2)) if len(part) > 1]
                 with self.subTest(line=node.lineno, message=runs[:1]):
                     self.assertTrue(not runs or any(f" {run} " in runbook for run in runs))
