@@ -1572,6 +1572,75 @@ class RepairTest(PatchCase):
         self.assertEqual(self.show("integration:README.md"), "better")
         self.assertIn("develop has the same content", self.ok("build"))
 
+    def settled_by_hand(self, end: str = "\n") -> list[str]:
+        """develop has settled a conflict between a patch and integration. Returns the lines of the file."""
+        lines = ["Git ends no line \r or \f here", *(f"line {number}" for number in range(1, 40))]
+        self.upstream({"long.txt": "".join(line + end for line in lines)})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "integration")
+        self.patch("fix/a", {"long.txt": "".join(line + end for line in [*lines[:5], "of the patch", *lines[6:]])})
+        self.upstream({"long.txt": "".join(line + end for line in [*lines[:5], "of upstream", *lines[6:]])})
+        self.ok("sync")
+        self.git("merge", "-q", "--no-edit", "fix/a")
+        self.halfway("merge", "--no-edit", "integration")
+        lines[5] = "of both"
+        self.write(lines, end)
+        self.git("commit", "-q", "-a", "--no-edit")
+        return lines
+
+    def write(self, lines: list[str], end: str) -> None:
+        (self.fork / "long.txt").write_bytes("".join(line + end for line in lines).encode())
+
+    def test_stray_work_in_a_file_with_a_settled_conflict(self) -> None:
+        """The place of the conflict can have any content. The rest of the file cannot."""
+        for end in ("\n", "\r\n"):
+            with self.subTest(end):
+                if end == "\r\n":
+                    self.doCleanups()
+                    self.setUp()
+                lines = self.settled_by_hand(end)
+                self.assertNotIn("warning:", self.ok("status"))
+                lines[30] = "stray"
+                self.write(lines, end)
+                self.git("commit", "-q", "-a", "-m", "stray")
+                self.assertRegex(self.settle()[0], "not on integration: long.txt\\. ")
+                changed = [line for line in self.git("diff", "-U0", "upstream-mirror", "fix/found").splitlines() if line[:1] in "+-"][2:]
+                self.assertEqual([line.rstrip("\r") for line in changed], ["-line 30", "+stray"])
+
+    def test_a_patch_that_had_a_conflict_with_stray_work(self) -> None:
+        self.commit({"app.txt": "1\nstray\n"}, "stray")
+        self.patch("fix/a", {"app.txt": "1\nof the patch\n"})
+        self.halfway("cherry-pick", "fix/a")
+        (self.fork / "app.txt").write_text("1\nstray\nof the patch\n")
+        self.git("-c", "core.editor=true", "commit", "-q", "-a", "--no-edit")
+        self.assertIn("not on integration: app.txt. ", self.ok("status"))
+
+    def test_a_settled_conflict_about_a_deleted_file(self) -> None:
+        self.patch("fix/a", {"app.txt": "better\n"})
+        self.git("cherry-pick", "fix/a")
+        self.upstream({"app.txt": None, "other.txt": "x\n"})
+        self.ok("sync")
+        self.halfway("merge", "--no-edit", "integration")
+        self.git("add", "app.txt")
+        self.git("commit", "-q", "--no-edit")
+        self.assertNotIn("warning:", self.ok("status"))
+
+    def test_work_that_was_added_to_a_copy_stays_in_the_patch(self) -> None:
+        self.git("switch", "-q", "integration")
+        self.commit({"README.md": "own\n"}, "own")
+        self.git("switch", "-q", "develop")
+        self.patch("fix/a", {"a.txt": "x\n"})
+        self.git("switch", "-q", "fix/a")
+        self.halfway("cherry-pick", "integration")
+        (self.fork / "README.md").write_text("own\n")
+        (self.fork / "b.txt").write_text("x\n")
+        self.git("add", ".")
+        self.git("-c", "core.editor=true", "cherry-pick", "--continue")
+        self.git("switch", "-q", "develop")
+        self.ok("status")
+        self.settle()
+        self.assertIn("b.txt", self.git("diff", "--name-only", "upstream-mirror", "fix/a").split())
+
     def test_two_commits_with_the_same_subject(self) -> None:
         self.patch("fix/a", {"a.txt": "x\n"})
         self.git("cherry-pick", "fix/a")

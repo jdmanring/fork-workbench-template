@@ -94,6 +94,25 @@ def warn(message: str) -> None:
     say(f"warning: {message}", sys.stderr)
 
 
+def settled(text: bytes, like: bytes, hunks: Sequence[tuple[int, int, int, int]]) -> bytes | None:
+    """The text with each marked conflict replaced by what the other text has there. None if nothing is marked."""
+    # Not splitlines: it also ends a line at characters where Git, which has counted the lines, does not.
+    (lines, others), inside, depth = (re.findall(rb"[^\n]*\n|[^\n]+", side) for side in (text, like)), set(), 0
+    for number, line in enumerate(lines):
+        depth += line.startswith(b"<<<<<<< ")
+        if depth:
+            inside.add(number)
+        depth -= depth > 0 and line.startswith(b">>>>>>> ")
+    if not inside:
+        return None
+    result, at = [], 0
+    for start, end, first, last in hunks:
+        result += lines[at:start]
+        result += lines[start:end] if inside.isdisjoint(range(start, max(end, start + 1))) else others[first:last]
+        at = end
+    return b"".join([*result, *lines[at:]])
+
+
 def some(paths: Sequence[str]) -> str:
     return ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")
 
@@ -291,6 +310,44 @@ class Git:
         """A commit that no branch has, to compare with."""
         identity = ("-c", "user.name=workbench", "-c", "user.email=workbench@localhost", "-c", "commit.gpgSign=false")
         return self.out(*identity, "commit-tree", tree, *(part for p in parents for part in ("-p", p)), "-m", "compare")
+
+    def raw(self, *args: str, given: bytes = b"", index: str | None = None) -> bytes:
+        """For the content of files, which can have any encoding and any line ends."""
+        env = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"} | ({"GIT_INDEX_FILE": index} if index else {})
+        result = subprocess.run(["git", *args], check=False, cwd=self.root, capture_output=True, input=given, env=env)
+        if result.returncode != 0:
+            raise WorkbenchError(f"git {' '.join(args)} failed ({result.returncode}):\n{result.stderr.decode(errors='replace').strip()}")
+        return result.stdout
+
+    def settle(self, tree: str, conflicts: Sequence[str], like: str) -> str:
+        """Settle the conflicts in a tree the way another commit has done it, and take nothing else from there."""
+        rows = []
+        for path in conflicts:
+            theirs = self.raw("ls-tree", "-z", like, "--", path)
+            if not theirs:
+                rows.append(b"0 " + b"0" * len(tree) + b"\t" + os.fsencode(path) + b"\0")
+                continue
+            has_it = self.raw("ls-tree", "-z", tree, "--", path)
+            text = self.raw("cat-file", "blob", f"{tree}:{path}") if has_it.split(b" ")[1:2] == [b"blob"] else b""
+            if theirs.split(b" ")[1] == b"blob" and (merged := settled(text, self.raw("cat-file", "blob", f"{like}:{path}"), self.hunks(tree, like, path))):
+                sha = self.raw("hash-object", "-w", "--stdin", given=merged).strip()
+                theirs = theirs.split(b" ")[0] + b" blob " + sha + b"\t" + os.fsencode(path) + b"\0"
+            rows.append(theirs)
+        with tempfile.TemporaryDirectory() as folder:
+            index = str(Path(folder) / "index")
+            self.raw("read-tree", tree, index=index)
+            self.raw("update-index", "-z", "--index-info", given=b"".join(rows), index=index)
+            return self.raw("write-tree", index=index).decode().strip()
+
+    def hunks(self, before: str, after: str, path: str) -> list[tuple[int, int, int, int]]:
+        """What differs, as line numbers from 0: start and end in one file, start and end in the other."""
+        found = []
+        for row in self.out("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0", before, after, "--", path).split("\n"):
+            if match := re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", row):
+                a, many, b, more = (int(number or 1) for number in match.groups())
+                a, b = a - (many > 0), b - (more > 0)  # Of an empty range, Git names the line before it.
+                found.append((a, a + many, b, b + more))
+        return found
 
     def carry(self, before: str, after: str, onto: str) -> tuple[str, list[str]]:
         """Apply the change between two commits or trees to a third, by content alone, whatever their histories are."""
@@ -1524,9 +1581,13 @@ class Repairs:
         return self.git.paths("diff", "--no-renames", "--name-only", "-z", f"{commit}^", commit)
 
     @functools.cached_property
-    def fork_work(self) -> set[str]:
-        """The commits on integration that change files of the fork. A copy of one is no part of a patch."""
-        return {key for key, sha in self.versions("--first-parent", self.integration or "").items() if self.fork_only(self.changes(sha))}
+    def fork_work(self) -> dict[str, set[str]]:
+        """The commits on integration that change files of the fork, with the lines that they add. A copy is no part of a patch."""
+        return {key: self.added(sha) for key, sha in self.versions("--first-parent", self.integration or "").items()
+                if self.fork_only(self.changes(sha))}
+
+    def added(self, commit: str) -> set[str]:
+        return {row for row in self.git.lines("diff", "--no-color", "--no-ext-diff", "--no-renames", "-U0", f"{commit}^", commit) if row[:1] == "+"}
 
     @functools.cached_property
     def fork_line(self) -> set[str]:
@@ -1540,7 +1601,7 @@ class Repairs:
         line = self.git.lines("rev-list", "--first-parent", commit, *beyond)
         own = list(itertools.takewhile(lambda sha: sha not in fork, line))
         merges = set(self.git.lines("rev-list", "--merges", commit, *beyond))
-        copies = {sha for key, sha in self.versions(commit).items() if key in self.fork_work and self.fork_only(self.changes(sha))}
+        copies = {sha for key, sha in self.versions(commit).items() if key in self.fork_work and self.fork_only(self.changes(sha)) and self.added(sha) <= self.fork_work[key]}
         foreign = bool(copies) or not fork.isdisjoint(self.git.lines("rev-list", commit, *beyond))
         return [sha for sha in own if sha not in merges | copies], foreign
 
@@ -1670,13 +1731,11 @@ class Repairs:
         """Compare develop with integration plus the patches that it has taken, without a checkout."""
         git, integration, develop = self.git, self.integration or "", self.develop or ""
         # What integration has and develop does not is waiting, not astray.
-        current, conflicts = git.merge_tree(develop, integration)
-        built, unknown = integration, set(conflicts)
+        current, built = git.merge_tree(develop, integration)[0], integration
         newest = git.run("merge-base", develop, self.upstream, check=False).stdout.strip()
         if newest and not git.is_ancestor(newest, integration):  # It came with a patch that starts from a newer upstream.
             tree, conflicts = git.merge_tree(integration, newest)
-            built = git.commit_tree(tree)
-            unknown.update(conflicts)
+            built = git.commit_tree(git.settle(tree, conflicts, current) if conflicts else tree)
         in_develop = self.versions(develop)
 
         def took(name: str, sha: str) -> str | None:
@@ -1697,21 +1756,21 @@ class Repairs:
         with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:  # Read-only, so safe side by side.
             has = list(pool.map(lambda pair: took(*pair), commits))
         taken: dict[str, str] = {}
-        for (name, _), sha in zip(commits, has, strict=True):
+        for (name, mine), sha in zip(commits, has, strict=True):
             if sha is None:
                 continue
             tree, conflicts = git.carry(f"{sha}^", sha, built)
-            if conflicts:
-                # Somebody has settled this by hand in develop, so any content can be right. 'build' says how to go on.
-                unknown.update(self.changes(sha))
-            else:
-                built = git.commit_tree(tree)
-                taken[name] = self.patches[name]
+            if conflicts and sha != mine:  # The conflict in develop can have been with stray work, which built does not have.
+                other, still = git.carry(f"{mine}^", mine, built)
+                tree, conflicts = (tree, conflicts) if still else (other, still)
+            # Somebody has settled a conflict by hand in develop, so there any content can be right. 'build' says how to go on.
+            built = git.commit_tree(git.settle(tree, conflicts, current) if conflicts else tree)
+            taken[name] = self.patches[name]
         # A build keeps the fork's own files as integration has them, also where a patch changes one.
         paths = git.paths("diff", "--no-renames", "--name-only", "-z", built, current)
         waiting = git.paths("diff", "--no-renames", "--name-only", "-z", integration, current)
         own = self.fork_only([*paths, *waiting])
-        strays = sorted({path for path in paths if path not in own | unknown} | (own & set(waiting)))
+        strays = sorted({path for path in paths if path not in own} | (own & set(waiting)))
         if not strays:
             return None
         steps, by_hand = self.steps_for_strays(built, current, strays, taken)

@@ -222,7 +222,12 @@ class Run:
             self.undone |= marks
 
     def delete_a_file(self) -> None:
-        self.do(f"git switch -q {self.random.choice(('develop', 'integration'))}; git rm -q $(git ls-files 'm*.txt' | tail -1); git commit -qm delete")
+        branch = self.random.choice(("develop", "integration"))
+        files = self.fork.git("ls-tree", "--name-only", branch).split()
+        name = max((name for name in files if name.startswith("m")), default="none")
+        marks = self.fork.marks(branch, "--", name)
+        if self.do(f"git switch -q {branch}; git rm -q {name}; git commit -qm delete"):
+            self.undone |= marks
 
     def rename_a_file(self) -> None:
         branch = self.random.choice(("develop", "integration"))
@@ -334,7 +339,7 @@ class Run:
             return None
         if problem := self.follow_build():
             return problem
-        if lost := fork.marks("develop") - fork.marks("candidate"):
+        if lost := fork.marks("develop") - fork.marks("candidate") - self.undone:
             return f"a rebuild would lose {lost}, and status said nothing"
         return None
 
