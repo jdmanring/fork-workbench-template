@@ -96,10 +96,12 @@ class Run:
     def edit(self, *kinds: str) -> str:
         """Commands that make one change with a mark of its own, and stage it."""
         kind, mark = self.random.choice(kinds or ("file", "shared")), self.mark()
+        # One time in four the same line, so that branches conflict with each other.
+        line = 100 if self.random.random() < 0.25 else self.number * 9 % 190 + 1
         if kind == "own":
             return f"echo {mark} >> README.md; git add README.md"
         if kind == "shared":
-            return f"sed -i.bak '{self.number * 9 % 190 + 1}s/$/ {mark}/' shared.txt; rm shared.txt.bak; git add shared.txt"
+            return f"sed -i.bak '{line}s/$/ {mark}/' shared.txt; rm shared.txt.bak; git add shared.txt"
         return f"echo {mark} > m{self.number}.txt; git add m{self.number}.txt"
 
     def on(self, branch: str, *kinds: str, message: str = "work") -> bool:
@@ -119,7 +121,7 @@ class Run:
             self.fork.upstream({"README.md": f"upstream {mark}\n"})
         else:
             lines = (self.fork.up / "shared.txt").read_text().split("\n")
-            lines[self.number * 9 % 190] += f" {mark}"
+            lines[99 if self.random.random() < 0.25 else self.number * 9 % 190] += f" {mark}"
             self.fork.upstream({"shared.txt": "\n".join(lines)})
         self.log.append(f"   upstream changes a {kind}: {mark}")
 
