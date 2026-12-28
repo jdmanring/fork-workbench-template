@@ -320,9 +320,16 @@ It asks before it removes anything. Where nobody can answer, such as in a script
 |---|---|
 | `conflicts` | Run `sync` first, then `git rebase upstream-mirror fix/thing` and `git switch develop` |
 | `no issue draft ...`, `no PR draft ...` | Only with `--ready`. Write the file named, or rename yours to that |
+| `PR draft has no ... section`, `PR draft section ... is empty`, `PR draft still has template placeholders` | Only with `--ready`. Complete the draft. `pr_sections` in the [settings](#settings) lists the sections it needs |
+| `PR draft has no issue number` | Only with `--ready`. File the issue first, then put its number into the draft |
+| `gate ... fails on upstream plus this branch` | Only with `--ready`. The patch is broken, or it needs another change of the fork. Repair it, or [base it on the patch that it needs](#a-patch-that-builds-on-another) |
 | `landed` | Read the note. If it says that the branch can go, delete it and its drafts |
-| `took it and then reverted it` | Read upstream's reason for the revert before you file it again |
-| `N of M commits already upstream` | The same rebase drops them |
+| `upstream took it and then reverted it` | Read upstream's reason for the revert before you file it again |
+| `N of M commits already upstream` | `git rebase upstream-mirror fix/thing` drops them |
+| `contains merge commits` | NEVER merge anything into a patch. If upstream was merged in, the same rebase puts it right. If it was another patch, `git rebase --onto upstream-mirror fix/other fix/thing` keeps only the commits of `fix/thing` |
+| `contains conflict markers` | A line such as `<<<<<<<` was committed. Settle that place, and commit |
+| `has no commits of its own` | Nothing was committed on this branch. Commit there, or delete it |
+| `shares no history with upstream` | The branch comes from another project. Start a new one from `upstream-mirror`, and copy the change over |
 | `contains commits of fork history` | It was started from the wrong branch, or rebased onto it. `status` prints the commands that move its own commits back |
 | `is in integration too` | Someone merged `develop` or the patch into `integration`, so no rebuild can leave the patch out. [Take it out](#take-a-patch-out-of-integration) |
 | `merged it and took it out again` | Run the command that the note gives, then `git switch develop` |
@@ -376,7 +383,7 @@ python3 tooling/workbench.py build
 
 This starts from `integration`, merges the patch branches one at a time, runs the gates, and moves `candidate` to the result. It refuses to replace a `candidate` that has commits of yours. It never changes `develop`, but reports how `develop` differs. A difference is work that is in no patch branch, or a patch that is outdated on one side.
 
-A patch that conflicts is left out, and the output names the patches it conflicts with. There are three ways to deal with that:
+`has nothing to add` means that `integration` or an earlier patch has this change already. A patch that conflicts is left out, and the output names the patches it conflicts with. There are three ways to deal with that:
 
 - Put them in a working order with `order` in the settings.
 - Base one patch on the other, if it needs it anyway.

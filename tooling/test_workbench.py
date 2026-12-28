@@ -2807,6 +2807,17 @@ class StackTest(PatchCase):
         self.assertEqual(self.git("log", "--format=%s", "upstream/main..fix/first"), "patch fix/first")
         self.assertIn("develop has the same content", self.ok("build"))
 
+    def test_a_patch_with_another_one_merged_in_as_the_guide_says(self) -> None:
+        self.patch("fix/other", {"other.txt": "x\n"})
+        self.patch("fix/thing", {"thing.txt": "x\n"})
+        self.git("switch", "-q", "fix/thing")
+        self.git("merge", "-q", "--no-edit", "--no-ff", "fix/other")
+        self.git("switch", "-q", "develop")
+        guide = (TOOL.parents[1] / "docs/fork/guide.md").read_text(encoding="utf-8")
+        row = next(line for line in guide.splitlines() if line.startswith("| `contains merge commits`"))
+        self.shell(re.findall(r"`(git [^`]+)`", row)[-1] + " && git switch develop")
+        self.assertEqual(self.git("log", "--format=%s", "upstream/main..fix/thing"), "patch fix/thing")
+
     def test_two_patches_that_fail_only_together_as_the_guide_says(self) -> None:
         for name in ("fix/first", "fix/second"):
             self.patch(name, {f"{name[4:]}.txt": "x\n"})
@@ -3465,6 +3476,19 @@ class DocsTest(unittest.TestCase):
                 runs = [" ".join(part[i:i + 3]) for part in parts for i in range(max(1, len(part) - 2)) if len(part) > 1]
                 with self.subTest(line=node.lineno, message=runs[:1]):
                     self.assertTrue(not runs or any(f" {run} " in runbook for run in runs))
+
+    def test_the_guide_has_every_note_of_check(self) -> None:
+        page = (self.ROOT / "docs/fork/guide.md").read_text(encoding="utf-8")
+        rows = re.findall(r"^\|(.+?) \|", page[page.index("## Keep patches applicable"):page.index("### Take a patch out")], re.MULTILINE)
+        table = re.sub(r"[^a-z]+", " ", " ".join(rows).lower())
+        code = ast.parse(TOOL.read_text(encoding="utf-8"))
+        notes = [node.args[0] for node in ast.walk(code) if isinstance(node, ast.Call) and ast.unparse(node.func).endswith("problems.append")]
+        self.assertGreater(len(notes), 15)
+        for note in notes:
+            fixed = [note.value] if isinstance(note, ast.Constant) else [v.value for v in getattr(note, "values", []) if isinstance(v, ast.Constant)]
+            longest = re.sub(r"[^a-z]+", " ", max(fixed, key=len).lower()).split()[:3]
+            with self.subTest(line=note.lineno, note=longest):
+                self.assertIn(" ".join(longest), table)
 
     def test_no_command_opens_an_editor(self) -> None:
         """An agent without a terminal would wait for the editor forever."""

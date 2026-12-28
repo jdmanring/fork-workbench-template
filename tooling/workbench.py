@@ -515,8 +515,8 @@ class Outdated:
 
 
 class Workbench:
-    """One method for each command. A branch moves only through move_branch, after the gates passed on
-    the commit that it moves to."""
+    """One method for each command. The branches of the model move through move_branch alone. For
+    integration, candidate and the release branch, sync, build and release run the gates on the new commit first."""
 
     def __init__(self, git: Git, config: Config) -> None:
         self.git = git
@@ -1424,8 +1424,8 @@ class Workbench:
         return [(name, sha) for name, sha in (row.split(" ") for row in rows)]
 
     def rollback(self, args: argparse.Namespace) -> int:
-        """The only command that takes commits away from a branch. It refuses once develop has them, as
-        the next merge would bring them back."""
+        """Takes commits away from integration. It refuses once develop has them, as moving integration
+        alone would not undo anything there."""
         name = self.config.branches.integration
         current, mirror = self.require(name), self.config.branches.mirror
         # A clone that only pulled integration has an old mirror, so look at every copy of upstream.
