@@ -1452,6 +1452,20 @@ class RepairTest(PatchCase):
                 self.git("add", "app.txt")
                 self.git(command[0], "--abort")
 
+    def test_a_stopped_merge_of_upstream_is_dropped(self) -> None:
+        """Finished by hand, it would mix the text of upstream into files that sync protects."""
+        self.commit({"README.md": "own\n"}, "own")
+        self.settle()
+        self.upstream({"README.md": "of upstream\n"})
+        self.git("fetch", "-q", "upstream")
+        self.halfway("merge", "upstream/main")
+        output = self.ok("status")
+        self.assertIn("with commits of upstream has stopped in this checkout", output)
+        self.assertNotIn("merge --continue", output)
+        self.settle()
+        self.assertEqual(self.git("status", "--short"), "")
+        self.assertEqual(self.show("develop:README.md"), "own")
+
     def test_the_same_lines_on_develop_and_integration(self) -> None:
         """In silence, the rebuild would take the text of integration, and the text of develop would be lost."""
         self.commit({"README.md": "of develop\n"}, "stray")

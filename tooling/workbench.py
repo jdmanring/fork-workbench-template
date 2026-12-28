@@ -1442,6 +1442,11 @@ class Repairs:
     def unfinished(self) -> Problem | None:
         """In the middle of a merge, every command of another repair stops."""
         folder = Path(self.git.out("rev-parse", "--absolute-git-dir"))
+        merged, branch = self.git.commit("MERGE_HEAD"), self.git.out("branch", "--show-current")
+        if (merged and self.upstream and self.integration and branch in (self.b.develop, self.b.integration, self.b.release)
+                and self.git.is_ancestor(merged, self.upstream) and not self.git.is_ancestor(merged, self.integration)):
+            return Problem(f"A 'git merge' with commits of upstream has stopped in this checkout, on {branch}. Do not finish it: "
+                           "only 'sync' protects the files of the fork and runs the gates.", ["git merge --abort"])
         marks = {"merge": "MERGE_HEAD", "cherry-pick": "CHERRY_PICK_HEAD", "revert": "REVERT_HEAD", "rebase": "rebase-merge"}
         for command, mark in reversed(marks.items()):
             if (folder / mark).exists():

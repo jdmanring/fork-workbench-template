@@ -70,7 +70,7 @@ Do the numbered steps as they are, one after the other. Put a name for `<name>`,
 | `on upstream-mirror is not of upstream` | Somebody committed to `upstream-mirror`, which has to be exactly what upstream has. The step gives the commits a patch branch and puts the mirror back |
 | `cannot tell whether careless work was left behind` | The command itself has done its work. The rest of the message says what Git could not read, such as a branch without a common history with upstream |
 | `is behind origin/integration` | Somebody has published newer work. The step takes it over. Without it, their work would look like changes that belong nowhere |
-| `has stopped in this checkout` | A `git merge`, `cherry-pick`, `revert` or `rebase` met a conflict, and nobody has finished it. Finish it, or drop it with the command shown |
+| `has stopped in this checkout` | A `git merge`, `cherry-pick`, `revert` or `rebase` met a conflict, and nobody has finished it. Finish it, or drop it with the command shown. A merge `with commits of upstream` is always dropped: use `sync` for that |
 | `changed the same lines in` | `develop` and `integration` have different text in the same place. Merge `integration` into `develop`, and keep what both want. Until then a rebuild would take the text of `integration` alone |
 | `reverted a merge of develop or of a patch` | Somebody merged the wrong branch into `integration` and undid that with `git revert`. The next merge of `integration` would undo the same work in `develop`. The steps let `develop` keep it |
 | `has work that develop does not have` | A [hotfix](guide.md#hotfix) is on `main` alone, so the bug is still in `develop`. The steps make it a patch and give it to `develop` |
