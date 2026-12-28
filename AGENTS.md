@@ -149,7 +149,7 @@ Report to the person: the output of these four commands, the gates that you set,
 | `no gates are configured` | Step 3 is not done | Do step 3 |
 | `can't open file ... tooling/workbench.py` | A patch branch does not have the script | `cd /path/to/fork && git switch develop` |
 | `Please tell me who you are` | Git has no name and address for commits | Ask the person for both. NEVER invent them |
-| `CONFLICT` in a cherry-pick | Two changes touch the same lines | Edit the files so that both changes are in, `git add` them, then `GIT_EDITOR=true git cherry-pick --continue` |
+| `CONFLICT` in a cherry-pick | Two changes touch the same lines | Do the steps of [Resolve a conflict](docs/fork/runbook.md#resolve-a-conflict) |
 
 Every other message is in [docs/fork/runbook.md](docs/fork/runbook.md).
 

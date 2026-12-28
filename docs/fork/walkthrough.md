@@ -219,6 +219,7 @@ You should see:
 Merging 1 upstream commit up to 1a2b3c4
 integration is now 1a2b3c4 (passed: test, contacts)
 Tagged LKG-20260803-203600
+To take it into develop: git switch develop && git merge --no-edit integration
 Pushed upstream-mirror
 ```
 
@@ -276,7 +277,7 @@ A failed gate is repaired in the same way. To drop the update instead, run `pyth
 
 **`check` says that a patch `conflicts`.** The patch was written for an older version. Bring it up to date with `git rebase upstream-mirror fix/empty-name`, then `git switch develop`.
 
-**`git merge --no-edit integration` stops in `develop`.** It is the same patch, meeting the same change. The runbook has the commands, under [Git refused](runbook.md#git-refused).
+**`git merge --no-edit integration` stops in `develop`.** It is the same patch, meeting the same change. The runbook has the steps, under [Resolve a conflict](runbook.md#resolve-a-conflict).
 
 **The update turns out to be bad later.** The guide says how to [undo it](guide.md#undo-a-sync), even after a release.
 

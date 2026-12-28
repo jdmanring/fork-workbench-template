@@ -892,6 +892,7 @@ class Workbench:
             say(f"Tagged {tag}")
         else:
             warn("no LKG tag was made, because a gate was skipped")
+        say(f"To take it into {c.branches.develop}: git switch {c.branches.develop} && git merge --no-edit {c.branches.integration}")
         if args.push:
             self.push(c.branches.integration, tag)
             return self.push_mirror()

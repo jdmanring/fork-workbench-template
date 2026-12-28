@@ -19,6 +19,7 @@ Every task in a fork that uses the workbench, and every setting. New here? Do th
 | See where the fork stands | [Look at the state of the fork](#look-at-the-state-of-the-fork) |
 | Look up a setting | [Settings](#settings), [Write good gates](#write-good-gates) |
 | Install or update the workbench | [Adopt the workbench](#adopt-the-workbench-in-a-fork-that-has-these-branches), [Update the workbench](#update-the-workbench) |
+| Resolve a conflict | [Runbook: Resolve a conflict](runbook.md#resolve-a-conflict) |
 | Understand an error message | [Runbook](runbook.md) |
 
 Commands in a block are complete and are run from the top of the clone. In a sentence, `sync` is short for `python3 tooling/workbench.py sync`.
@@ -230,7 +231,7 @@ git cherry-pick fix/thing..fix/second
 git log --oneline --no-merges upstream-mirror..main
 ```
 
-Sort each one by the table above. For a patch, start a branch and copy its commits there. If they do not apply, [resolve the conflict](runbook.md#git-refused):
+Sort each one by the table above. For a patch, start a branch and copy its commits there. If they do not apply, [resolve the conflict](runbook.md#resolve-a-conflict):
 
 ```bash
 git switch -c fix/thing upstream-mirror
@@ -265,7 +266,7 @@ python3 tooling/workbench.py sync --abort       # or drops the attempt
 
 The output names the upstream commits behind a conflict; read them with `git show <commit>` before you decide. When a plain `git merge` stops, `git log --merge --oneline --left-right` lists the commits of both sides.
 
-If `git merge --no-edit integration` stops with `CONFLICT`, upstream changed the same lines as one of your patches. [Resolve it](runbook.md#git-refused), and then bring the patch branch up to date too, see [Keep patches applicable](#keep-patches-applicable).
+If `git merge --no-edit integration` stops with `CONFLICT`, upstream changed the same lines as one of your patches. [Resolve it](runbook.md#resolve-a-conflict), and then bring the patch branch up to date too, see [Keep patches applicable](#keep-patches-applicable).
 
 | Option | Use |
 |---|---|
@@ -289,7 +290,7 @@ git merge --no-edit integration
 python3 tooling/workbench.py gates develop
 ```
 
-If only one commit of upstream is unwanted, revert that one: `git revert --no-edit <commit>`, without `-m 1`. If a command stops with `CONFLICT`, [resolve it](runbook.md#git-refused).
+If only one commit of upstream is unwanted, revert that one: `git revert --no-edit <commit>`, without `-m 1`. If a command stops with `CONFLICT`, [resolve it](runbook.md#resolve-a-conflict).
 
 Record the difference in [changes-from-upstream.md](changes-from-upstream.md). Later syncs bring what is new after that, and leave the reverted part out. To take it back in, revert the revert:
 
@@ -443,7 +444,7 @@ git switch develop
 git cherry-pick upstream-mirror..fix/thing
 ```
 
-If a `git cherry-pick` stops with `CONFLICT`, the code has changed since that release. [Resolve it](runbook.md#git-refused).
+If a `git cherry-pick` stops with `CONFLICT`, the code has changed since that release. [Resolve it](runbook.md#resolve-a-conflict).
 
 ## Give the fork its own identity
 

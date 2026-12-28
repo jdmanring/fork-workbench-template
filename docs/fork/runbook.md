@@ -29,7 +29,7 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 
 | Message | Do this |
 |---|---|
-| `N files in conflict` | Do the numbered steps. In a sync, the text between `<<<<<<<` and `=======` is the fork's, and the text between `=======` and `>>>>>>>` is upstream's. Keep what the fork changed on purpose, such as its name, and take in what is new upstream. The patches are not in this merge, and do not belong in it: they are in `develop`. Delete the three marker lines. The commits listed below the files made the change on the other side; `git show <commit>` has the reason |
+| `N files in conflict` | Do the numbered steps. [Resolve a conflict](#resolve-a-conflict) says how to edit the files |
 | `gate ... failed` | Do the numbered steps. The `RESULT` line above them says whose failure it is, see the next four rows |
 | `RESULT: ... also fails on unmodified upstream` | First rule out this machine: a missing package or tool fails on both sides too. Compare the two outputs, as a failure of the fork can hide among the others. If upstream is the cause, report it there. To go on meanwhile, commit a small fix in the waiting folder and use `--continue`, or `--abort` and use `sync --to <last good commit>`. |
 | `RESULT: ... in the fork's own changes` | An upstream change broke the fork's code. Fix it in the waiting folder and use `--continue`. |
@@ -138,11 +138,59 @@ What `check` writes in the column Notes is explained in [Keep patches applicable
 | Message | Do this |
 |---|---|
 | `Could not resolve host`, `Could not read from remote repository`, `Authentication failed` | The network, the address or the login. `git fetch upstream` and `git fetch origin` show which |
-| `CONFLICT`, `could not apply` | Both sides changed the same lines. `git status` lists the files. In each one, keep what is right from both sides and delete the lines that start with `<<<<<<<`, `=======` and `>>>>>>>`. Then `git add` the files, and finish what was running, which `git status` names: `git commit --no-edit` for a merge, otherwise `GIT_EDITOR=true git cherry-pick --continue`, or the same with `rebase` or `revert`. `GIT_EDITOR=true` keeps Git from opening a text editor. To give up: `git merge --abort`, and the same for the others |
+| `CONFLICT`, `could not apply` | Both sides changed the same lines. [Resolve a conflict](#resolve-a-conflict) |
 | `The previous cherry-pick is now empty` | The branch has this change already. `git cherry-pick --skip` |
 | `[rejected]`, `non-fast-forward`, `fetch first` | On a patch branch that you rebased, this is expected: `git push --force-with-lease origin fix/thing`. On any other branch, somebody published before you: `git fetch origin`, `git merge --no-edit origin/<branch>`, and push again. NEVER force it there |
 | `git merge ... failed`, `cannot merge`, `cannot compare` | If it says `unrelated histories`, the branch does not come from this project. Otherwise, a commit is missing: `git fetch --all` |
 | `Please tell me who you are` | `git config --global user.name "<name>"` and `git config --global user.email "<address>"` |
+
+## Resolve a conflict
+
+Git stops when both sides changed the same lines, and leaves both versions in the file:
+
+```text
+<<<<<<< HEAD
+the lines above the ======= are one side
+=======
+the lines below it are the other side
+>>>>>>> 1a2b3c4
+```
+
+Which side is whose depends on what was running. In a rebase it is the other way round than in a sync:
+
+| What stopped | Above `=======` | Below `=======` |
+|---|---|---|
+| `sync` | The fork, from `integration` | Upstream |
+| `git merge --no-edit integration`, on `develop` | `develop`, with your patches | `integration`, with what is new upstream |
+| `git rebase upstream-mirror fix/thing` | **Upstream** | **Your patch** |
+| `git cherry-pick` | The branch you are on | The commit you are copying |
+| `git revert` | The branch you are on | The text from before the commit you are undoing |
+
+1. Go to the folder with the conflict. For `sync`, `build` and `release` it is the waiting folder, which the output names. Otherwise it is your clone.
+2. List the files: `git status --short`. Those marked `UU`, `AA`, `DU` or `UD` have a conflict. With `DU` or `UD`, one side deleted the file: keep it with `git add <file>`, or delete it with `git rm <file>`.
+3. Find out why the other side made its change. In a merge, `git log --merge --oneline --left-right` lists the commits, and `git show <commit>` has the reason for one.
+4. Edit each file until it does what both sides wanted, and delete the three marker lines. NEVER keep one side only to get rid of the conflict. In a `sync`, keep what the fork changed on purpose, such as its name, and take in what is new upstream. Your patches are not in that merge and do not belong in it: they are in `develop`.
+5. Run `git diff --check`. It MUST NOT print `leftover conflict marker`.
+6. Run `git add <file>` for each file, and finish what was running:
+
+| What stopped | Finish it | Give up |
+|---|---|---|
+| `sync` | `git commit --no-edit`, go back to your clone, `python3 tooling/workbench.py sync --continue` | `python3 tooling/workbench.py sync --abort` |
+| `release` | The same with `release --continue` | `python3 tooling/workbench.py release --abort` |
+| `build --resolve` | `git commit --no-edit`, go back to your clone, `python3 tooling/workbench.py build` | `python3 tooling/workbench.py build --abort` |
+| `git merge` | `git commit --no-edit` | `git merge --abort` |
+| `git rebase` | `GIT_EDITOR=true git rebase --continue` | `git rebase --abort` |
+| `git cherry-pick` | `GIT_EDITOR=true git cherry-pick --continue` | `git cherry-pick --abort` |
+| `git revert` | `GIT_EDITOR=true git revert --continue` | `git revert --abort` |
+
+`GIT_EDITOR=true` keeps Git from opening a text editor. A rebase or cherry-pick of several commits can stop again at the next one: do the same steps again.
+
+After `sync --continue`, the update is on `integration` only. Take it into `develop`:
+
+```bash
+git switch develop
+git merge --no-edit integration
+```
 
 ## A push failed
 

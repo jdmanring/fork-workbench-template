@@ -331,6 +331,12 @@ class SyncTest(ForkCase):
         self.fails("sync")
         self.assertIn("gate test failed", self.fails("sync", "--continue"))
 
+    def test_a_sync_ends_with_the_way_into_develop(self) -> None:
+        self.upstream({"app.txt": "2\n"})
+        command = re.findall(r"(?m)^To take it into develop: (.+)$", self.ok("sync"))
+        self.assertEqual(subprocess.run(["bash", "-c", *command], cwd=self.fork, env=self.env, capture_output=True, check=False).returncode, 0)
+        self.assertEqual(self.show("develop:app.txt").strip(), "2")
+
     def test_a_conflict_names_the_commits_behind_it(self) -> None:
         self.git("switch", "-q", "integration")
         self.commit({"app.txt": "ours\n"}, "Name the fork")
@@ -2890,6 +2896,53 @@ class UpdateTest(PatchCase):
         self.assertIn('VERSION = "9.', self.git("show", "develop:tooling/workbench.py"))
         self.assertEqual(self.git("show", "develop:docs/fork/guide.md"), "new guide")
         self.assertEqual(self.git("show", "develop:docs/fork/upstream/pr-status.md"), "ours")
+
+
+class ConflictPageTest(PatchCase):
+    """The runbook says which side of a conflict is whose, and how to go on."""
+
+    def test_each_kind_of_conflict(self) -> None:
+        page = (TOOL.parents[1] / "docs/fork/runbook.md").read_text(encoding="utf-8")
+        page = page[page.index("## Resolve a conflict"):page.index("## A push failed")]
+        rows = [[cell.strip() for cell in row.split("|")[1:-1]] for row in page.splitlines() if row.startswith("| `")]
+        sides = {row[0].split("`")[1]: row[1:] for row in rows[:5]}
+        finish = {row[0].split("`")[1]: row[1].strip("`") for row in rows[5:]}
+        self.patch("fix/thing", {"app.txt": "PATCH\n"})
+        self.git("switch", "-q", "develop")
+        self.git("cherry-pick", "fix/thing")
+        self.upstream({"app.txt": "UPSTREAM\n"})
+        self.ok("sync")
+        self.git("branch", "copy", "develop")
+        texts = {"Upstream": "UPSTREAM", "Your patch": "PATCH", "`develop`, with your patches": "PATCH",
+                 "`integration`, with what is new upstream": "UPSTREAM", "The commit you are copying": "PATCH"}
+        cases = (
+            ("git merge --no-edit integration", "develop", "git merge --no-edit integration", None),
+            ("git rebase upstream-mirror fix/thing", "develop", "git rebase upstream-mirror fix/thing", None),
+            ("git cherry-pick", "integration", "git cherry-pick copy", "UPSTREAM"),
+            ("git revert", "integration", None, None),
+        )
+        for name, branch, command, above in cases:
+            with self.subTest(name):
+                self.git("switch", "-q", branch)
+                if command is None:
+                    old = self.commit({"app.txt": "OLD\n"}, "wrong")
+                    self.commit({"app.txt": "LATER\n"}, "later")
+                    before, command, above = self.show(f"{old}^:app.txt").strip(), f"git revert --no-edit {old}", "LATER"
+                    texts["The text from before the commit you are undoing"] = before
+                self.assertNotEqual(subprocess.run(["bash", "-c", command], cwd=self.fork, env=self.env, capture_output=True, check=False).returncode, 0)
+                found = re.search(r"<{7}[^\n]*\n(.*?)\n={7}\n(.*?)\n>{7}", (self.fork / "app.txt").read_text(), re.DOTALL)
+                assert found
+                said = [cell.strip("*") for cell in sides[name]]
+                self.assertEqual(found[1], above or texts[said[0]])
+                self.assertEqual(found[2], texts[said[1]])
+                check = subprocess.run(["git", "diff", "--check"], cwd=self.fork, env=self.env, capture_output=True, text=True, check=False)
+                self.assertIn("leftover conflict marker", check.stdout)
+                (self.fork / "app.txt").write_text(f"both, {name}\n")
+                self.assertNotIn("leftover", self.git("diff", "--check"))
+                self.git("add", "app.txt")
+                self.shell(finish[" ".join(name.split()[:2])])
+                self.assertEqual(self.git("status", "--porcelain"), "")
+                self.assertEqual((self.fork / "app.txt").read_text(), f"both, {name}\n")
 
 
 class HotfixTest(PatchCase):

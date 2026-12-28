@@ -18,6 +18,7 @@ Several jobs? Do them one at a time, each on a **new branch of its own**, and co
 | Undo an update from upstream | `git log --oneline --first-parent --merges integration` | [Undo a sync](guide.md#undo-a-sync) |
 | Release, publish | `python3 tooling/workbench.py build` | [Release](guide.md#release) |
 | Send a change to upstream | `python3 tooling/workbench.py check --ready fix/thing` | [Filing guide](filing-guide.md) |
+| Resolve a conflict | `git status` | [Resolve a conflict](runbook.md#resolve-a-conflict) |
 | Deal with an error or a warning | `python3 tooling/workbench.py status` | [Runbook](runbook.md) |
 
 `tooling/workbench.py` is on `develop`: run `git switch develop` first.
