@@ -2284,9 +2284,13 @@ class Staged:
         self.remove()
 
     def conflict_help(self, conflicts: list[str]) -> str:
+        # Only a help for the reader, so the message goes out without it if Git cannot say.
+        causes = self.tree.run("log", "--merge", "--right-only", "--format=  %h %s", check=False).stdout.splitlines()
         return (
             f"{plural(len(conflicts), 'file')} in conflict:\n"
             + "".join(f"  {path}\n" for path in conflicts)
+            + ("Changed there by these commits, newest first. 'git show <commit>' has the reason:\n" if causes else "")
+            + "".join(f"{line}\n" for line in causes[:10]) + (f"  and {len(causes) - 10} more\n" if len(causes) > 10 else "")
             + f"{self.target} was not touched. The merge waits in a folder of its own. To finish it:\n"
             + ("Above ======= is the text of the fork, below it that of upstream. Keep what the fork changed on purpose, "
                "such as its name, and take in what is new upstream. The patches are not in this merge, and do not "

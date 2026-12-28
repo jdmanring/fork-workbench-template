@@ -254,6 +254,8 @@ python3 tooling/workbench.py sync --push || true
 ```text
 1 file in conflict:
   widget.py
+Changed there by these commits, newest first. 'git show <commit>' has the reason:
+  1a2b3c4 Widget 2.0
 integration was not touched. The merge waits in a folder of its own. To finish it:
 ```
 

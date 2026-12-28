@@ -331,6 +331,16 @@ class SyncTest(ForkCase):
         self.fails("sync")
         self.assertIn("gate test failed", self.fails("sync", "--continue"))
 
+    def test_a_conflict_names_the_commits_behind_it(self) -> None:
+        self.git("switch", "-q", "integration")
+        self.commit({"app.txt": "ours\n"}, "Name the fork")
+        self.upstream({"app.txt": "theirs\n"}, "Rework the app")
+        self.upstream({"other.txt": "x\n"}, "Unrelated work")
+        output = self.fails("sync")
+        self.assertRegex(output, r"(?m)^  [0-9a-f]+ Rework the app$")
+        self.assertNotIn("Unrelated work", output)
+        self.assertNotIn("Name the fork", output)
+
     def test_conflict_is_repaired_and_continued(self) -> None:
         self.commit({"app.txt": "fork\n"}, "fork change")
         before = self.sha("integration")

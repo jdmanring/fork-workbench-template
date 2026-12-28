@@ -29,7 +29,7 @@ A command that stopped has exit status 1. It has not moved `integration`, `devel
 
 | Message | Do this |
 |---|---|
-| `N files in conflict` | Do the numbered steps. In a sync, the text between `<<<<<<<` and `=======` is the fork's, and the text between `=======` and `>>>>>>>` is upstream's. Keep what the fork changed on purpose, such as its name, and take in what is new upstream. The patches are not in this merge, and do not belong in it: they are in `develop`. Delete the three marker lines. `git log --merge --oneline --left-right` in that folder shows the commits behind the conflict; those marked `>` are upstream's |
+| `N files in conflict` | Do the numbered steps. In a sync, the text between `<<<<<<<` and `=======` is the fork's, and the text between `=======` and `>>>>>>>` is upstream's. Keep what the fork changed on purpose, such as its name, and take in what is new upstream. The patches are not in this merge, and do not belong in it: they are in `develop`. Delete the three marker lines. The commits listed below the files made the change on the other side; `git show <commit>` has the reason |
 | `gate ... failed` | Do the numbered steps. The `RESULT` line above them says whose failure it is, see the next four rows |
 | `RESULT: ... also fails on unmodified upstream` | First rule out this machine: a missing package or tool fails on both sides too. Compare the two outputs, as a failure of the fork can hide among the others. If upstream is the cause, report it there. To go on meanwhile, commit a small fix in the waiting folder and use `--continue`, or `--abort` and use `sync --to <last good commit>`. |
 | `RESULT: ... in the fork's own changes` | An upstream change broke the fork's code. Fix it in the waiting folder and use `--continue`. |

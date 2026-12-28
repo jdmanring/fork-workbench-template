@@ -263,7 +263,7 @@ python3 tooling/workbench.py sync --continue    # runs the gates and moves integ
 python3 tooling/workbench.py sync --abort       # or drops the attempt
 ```
 
-To see which commits caused a conflict, run `git log --merge --oneline --left-right` in the folder with the conflict. Those marked `>` are upstream's; `git show <commit>` has the reason for each.
+The output names the upstream commits behind a conflict; read them with `git show <commit>` before you decide. When a plain `git merge` stops, `git log --merge --oneline --left-right` lists the commits of both sides.
 
 If `git merge --no-edit integration` stops with `CONFLICT`, upstream changed the same lines as one of your patches. [Resolve it](runbook.md#git-refused), and then bring the patch branch up to date too, see [Keep patches applicable](#keep-patches-applicable).
 
