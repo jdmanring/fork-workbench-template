@@ -45,6 +45,8 @@ uvx --from actionlint-py actionlint                    # after a change to a wor
 
 The tests create real repositories in the temporary directory and run the script on them. They use no network. After you add a check to the script, break it on purpose once and see its test fail.
 
+A passing run prints `Ran <n> tests` and ends with `OK`. One that ends with `FAILED` names the test that failed, with its traceback above it.
+
 | Test | Fails when |
 |---|---|
 | `DocsTest` | A setting, command, option or message is missing from the documentation, a command would open an editor, or a link leads nowhere |

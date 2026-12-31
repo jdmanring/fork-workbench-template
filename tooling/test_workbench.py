@@ -3510,6 +3510,32 @@ class DocsTest(unittest.TestCase):
                 if option not in ("-h", "--help"):
                     self.assertTrue(option in documented, f"{name} {option}")
 
+    def test_the_command_line_table_has_every_option_and_its_default(self) -> None:
+        """A name inside a sentence is not a reference: a reader who asks for an option's default needs the row.
+        The defaults here are the ones argparse holds, so a row that drifts from the parser fails."""
+        guide = (self.ROOT / "docs/fork/guide.md").read_text(encoding="utf-8")
+        rows = [line for line in guide[guide.index("## Command line"):guide.index("## Settings")].splitlines()
+                if line.startswith("| ")]
+        parser = workbench.make_parser()
+        commands = next(a for a in parser._actions if a.dest == "command").choices
+        for name, command in commands.items():
+            mine = [row for row in rows if f"`{name}`" in row or row.startswith("| any ")]
+            for option, action in command._option_string_actions.items():
+                if option in ("-h", "--help"):
+                    continue
+                row = next((row for row in mine if f"`{option}" in row), None)
+                self.assertIsNotNone(row, f"{name} {option} has no row")
+                default = action.default
+                if default not in (None, False) and not isinstance(default, list):
+                    self.assertIn(f"`{default}`", row, f"{name} {option} default")
+            for action in command._actions:
+                if action.option_strings or action.dest == "command":
+                    continue
+                row = next((row for row in mine if f"`{action.dest.upper()}`" in row), None)
+                self.assertIsNotNone(row, f"{name} {action.dest} has no row")
+                if action.default not in (None, False):
+                    self.assertIn(f"`{action.default}`", row, f"{name} {action.dest} default")
+
     def test_the_runbook_has_every_message(self) -> None:
         """A message is found by three words in a row that it always contains. One without fixed words
         only passes on what Git or another function said, and needs no entry."""
@@ -3770,6 +3796,8 @@ class WalkthroughTest(ForkCase):
             rows += found
         others = {"can't open file ... tooling/workbench.py", "Please tell me who you are", "CONFLICT"}  # Of Python and Git.
         for row in set(rows) - others:
+            if row.startswith("git "):
+                continue  # Git's own words, such as a clone that fails before this program is reached.
             for part in row.replace("'upstream'", "...").split("..."):
                 self.assertIn(part.strip(), code)
 

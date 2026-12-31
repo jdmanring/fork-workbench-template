@@ -106,6 +106,7 @@ Does your fork have changes already? [Bring them in](docs/fork/guide.md#bring-in
 
 | Message | Cause | Do this |
 |---|---|---|
+| `git clone` says `Could not resolve host`, `Repository not found` or `git: command not found` | No network, a wrong address, or Git is not installed | Compare `git --version` with [Requirements](#requirements), then run the command again |
 | `run this inside a clone of your fork` | You are in another folder | `cd` into the clone of your fork |
 | `this clone is shallow` | It was made with `--depth` | `git fetch --unshallow` |
 | `upstream already has ... which this would overwrite` | Upstream has files with the same names | Fork Workbench does not fit this project as it is. [Tell us](https://github.com/jdmanring/fork-workbench/issues) |

@@ -47,3 +47,52 @@ had no page to look one up on.
 The option names and defaults were taken from `make_parser` in `tooling/workbench.py`, and the defaults
 the script computes at run time (`vYYYY.MM.DD` for `--tag`, the newest LKG tag for `rollback`) were read
 from the code, not from `--help`.
+
+## Reading test 1, run here the same day
+
+A reader was given `README.md` alone and could not ask anything. It answered eight of the nine questions.
+The one it could not answer was question 6, where to look when the first command fails: the "If it fails"
+table had a row for each message of the script, and none for a `git clone` that fails.
+
+One row was added for that case. A second reader, which had not seen the page before the change, answered
+all nine and cited the new row for question 6. That row quotes Git's own words, so
+`test_the_messages_on_the_first_pages_exist` now skips a row that begins with `git `, as it already did for
+the messages of Python and Git that it lists.
+
+## Reading test 2, run here the same day
+
+A reader was given `README.md`, `AGENTS.md` and `docs/fork/README.md`, and could follow their links. It
+answered three of the four jobs.
+
+- The default timeout of a gate: correct, and in both places that hold it.
+- Run the tests: the command and the page it is written on were right, but what a passing run looks like
+  was NOT SAID on any page.
+- `sync --push` with its default: correct, from the command-line section, default off.
+- Recover from a `CONFLICT`: correct, through the numbered steps of the runbook.
+
+`CONTRIBUTING.md` now says what a passing run prints, and how a failing one ends.
+
+## The tier the readers ran on
+
+This standard puts the reading tests on the cheapest tier. On this machine that tier could not take the
+request: it returned `Prompt is too long` twice, on two agent types, with a prompt of about 300 words, before
+any file was read. The size came from the harness, not from the pages. Both runs above used the next tier
+up. That makes them a stronger reader than the test asks for, so a gap they found is a gap a weaker reader
+would find too, and the reverse does not follow: a weaker reader may still find one that these did not.
+
+## What keeps the pages true
+
+`DocsTest` had checked that each option name appears somewhere on a page, which a name inside a sentence
+satisfies. It now also reads the command-line table and fails when a row is missing or a default differs
+from the one argparse holds, which covers the positional arguments too. The check was broken on purpose,
+first on `gates REVISION`, and its first version passed that break because it only looked at options, so
+the test was corrected before the break was accepted.
+
+## The other checks
+
+- `check_standards.py fork-workbench`: 0 misses.
+- `vale` over 11 pages: 0 errors, 0 warnings.
+- The prose scan over the same pages: no em-dashes, no buzzwords, no "not just ... but", no empty
+  signposting.
+- `stet check --register technical` was not run, because `stet` is not installed on this machine.
+
