@@ -18,6 +18,7 @@ Every task in a fork that uses the workbench, and every setting. New here? Do th
 | Have it run by itself | [Scheduled sync on GitHub](#scheduled-sync-on-github) |
 | See where the fork stands | [Look at the state of the fork](#look-at-the-state-of-the-fork) |
 | Look up a setting | [Settings](#settings), [Write good gates](#write-good-gates) |
+| Look up an option, or its default | [Command line](#command-line) |
 | Install or update the workbench | [Adopt the workbench](#adopt-the-workbench-in-a-fork-that-has-these-branches), [Update the workbench](#update-the-workbench) |
 | Resolve a conflict | [Runbook: Resolve a conflict](runbook.md#resolve-a-conflict) |
 | Understand an error message | [Runbook](runbook.md) |
@@ -516,6 +517,39 @@ Hostile upstream code can still make its own gates pass, as it can on any machin
 Upstream's own workflows reach `integration` and can read secrets of the repository when they run there. That is why the token belongs in the environment. Read changes under `.github/workflows/` before you merge `integration` into `develop`, or add that directory to `protected`.
 
 GitHub disables the schedule of a public repository after 60 days without activity in it.
+
+## Command line
+
+`python3 tooling/workbench.py <command> --help` prints what each command takes. An option that takes no value is off unless you add it, so `sync` and `release` publish nothing until you pass `--push`.
+
+| Command | Option | Default | Meaning |
+|---|---|---|---|
+| any | `--version` | | Print the version, and stop |
+| `init` | `--upstream URL` | none | The project that was forked, for a clone that has no remote for it yet |
+| `init` | `--remote NAME` | `upstream` | The remote that `init` creates, or uses if it is already there |
+| `init` | `--branch NAME` | upstream's default branch | The upstream branch to follow. It becomes `upstream_branch` |
+| `gates` | `REVISION` | `HEAD`, the commit you are on | The commit to test, on a clean checkout of it |
+| `gates` | `--skip NAME` | no gate is left out | Leave out a gate. Repeat the option for more than one |
+| `sync` | `--continue`, `--abort` | neither | Finish a merge that stopped at a conflict, or drop it |
+| `sync` | `--push` | off | Push `integration` and its new LKG tag, then `upstream-mirror`, to the origin remote |
+| `sync` | `--checked TREE` | none | With `--to`: do not run the gates, but require that the merge gives this tree |
+| `sync` | `--skip NAME` | no gate is left out | Leave out a gate. Repeat the option for more than one |
+| `sync` | `--to REF` | the newest upstream commit | Merge no further than this upstream tag, branch or commit |
+| `sync` | `--allow-deletions` | off | Accept a merge that deletes more files than `max_deleted_files` or `max_deleted_percent` allows |
+| `sync` | `--allow-rewrite` | off | Accept upstream history that was rewritten |
+| `sync` | `--no-compare` | off, so a failing gate is rerun on plain upstream | Do not run that second test |
+| `check` | `BRANCH` | every patch branch | Check only the branches named |
+| `check` | `--ready`, `--json` | neither | Also require complete drafts and passing gates, or print JSON for a program |
+| `check` | `--write` | off | Update the generated table in `pr-status.md` |
+| `build` | `--resolve`, `--abort` | neither | Stop at the first conflict so that it can be resolved, or drop that build |
+| `build` | `--skip NAME` | no gate is left out | Leave out a gate. Repeat the option for more than one |
+| `build` | `--no-compare` | off | Do not search for the patch that breaks a gate |
+| `release` | `--continue`, `--abort` | neither | Finish a merge that stopped at a conflict, or drop it |
+| `release` | `--push` | off | Push the release branch and the tag to the origin remote |
+| `release` | `--tag NAME` | `vYYYY.MM.DD`, today in UTC | The name of the release tag |
+| `rollback` | `--tag NAME` | the newest LKG tag before the current commit | The tag to return `integration` to |
+| `rollback` | `--list` | off | List the LKG tags, and change nothing |
+| `rollback` | `--yes` | off, so it asks first | Do not ask for confirmation |
 
 ## Settings
 
