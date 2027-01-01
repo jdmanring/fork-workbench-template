@@ -88,6 +88,24 @@ from the one argparse holds, which covers the positional arguments too. The chec
 first on `gates REVISION`, and its first version passed that break because it only looked at options, so
 the test was corrected before the break was accepted.
 
+## A review of the front page
+
+The front page was put to a reviewer told to assume it oversells and to check every claim against the
+code and the history. It returned three defects.
+
+- The paragraph before step 1 said everything below runs inside the clone of the fork, and step 1 clones
+  the workbench. A reader following it in order would put the workbench inside the fork, which step 2
+  needs to be beside. It now says that steps 2 to 5 run in the clone and step 1 puts the workbench beside
+  it.
+- The first line promised every update of the original. A sync stops and asks before it accepts a
+  rewritten history or a merge that deletes much of the tree, so the line now promises the updates as
+  they come.
+- "No numbered release yet" sat beside a script whose `--version` prints 0.1.0. It now says that no
+  release is published and the first one will use the number the script already carries.
+
+It also called the claim that the tests run on macOS too broad: GitHub runs them there for pull requests
+and manual runs, and not for a push. The line now says which system runs them when.
+
 ## The other checks
 
 - `check_standards.py fork-workbench`: 0 misses.

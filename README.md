@@ -1,6 +1,6 @@
 # Fork Workbench
 
-Keep your own version of somebody else's project, and still take in every update of the original.
+Keep your own version of somebody else's project, and still take in its updates as they come.
 
 [![Tests on main](https://github.com/jdmanring/fork-workbench/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/jdmanring/fork-workbench/actions/workflows/test.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -22,10 +22,10 @@ It is a method, written down step by step, and one Python script that does the e
 
 ## What works today
 
-- The script works on Linux and macOS, and every command is tested there.
+- The script works on Linux and macOS. The tests run on Linux for every push, and on macOS for pull requests and runs started by hand.
 - Windows is untested.
 - The scheduled update on GitHub is tested only by running its steps on local repositories. It has not yet run in a real fork.
-- There is no numbered release yet. Use the newest state of `main`; the first release will be 0.1.0.
+- There is no published release yet. The script already calls itself 0.1.0, and the first release will use that number. Until then, use the newest state of `main`.
 
 ## When to use something else
 
@@ -44,7 +44,7 @@ Use Fork Workbench if you change a project and want to follow its updates for a 
 
 ## Set up a fork
 
-Fork the project on its host first, with the Fork button on its page, and clone your own copy. Everything below runs inside that clone.
+Fork the project on its host first, with the Fork button on its page, and clone your own copy. Steps 2 to 5 run inside that clone; step 1 puts the workbench beside it, never inside it.
 
 **1. Get the workbench,** beside the clone of your fork:
 
