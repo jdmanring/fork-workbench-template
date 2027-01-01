@@ -121,7 +121,14 @@ Every other message is in the [runbook](docs/fork/runbook.md).
 
 ## How it works
 
-Read this diagram from left to right: upstream's new code enters on the left, and your release comes out on the right. Your own changes join from below. Each name is a branch. An arrow is a merge into the branch on its right, except the first, which copies upstream into `upstream-mirror`. At a box in brackets, `[ merge + gates ]`, the script puts both sides together and runs your tests. The code moves on only if they pass.
+Read this diagram from left to right: upstream's new code enters on the
+left, and your release comes out on the right. Your own changes join
+from below. Each name is a branch. An arrow is a merge into the branch
+on its right, except the first, which copies upstream into
+`upstream-mirror`.
+
+At a box in brackets, `[ merge + gates ]`, the script puts both sides
+together and runs your tests. The code moves on only if they pass.
 
 ```
 upstream/main ──> upstream-mirror ──> [ merge + gates ] ──> integration ──> develop ──> [ merge + gates ] ──> main
