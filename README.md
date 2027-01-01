@@ -16,7 +16,7 @@ It is a method, written down step by step, and one Python script that does the e
 |---|---|
 | Learn it, from the first clone to a release | [Walkthrough](docs/fork/walkthrough.md) |
 | Set up your fork now | [Set up a fork](#set-up-a-fork) |
-| Let an AI assistant do it | Tell it: *"Read AGENTS.md in https://github.com/jdmanring/fork-workbench, and set up my fork with it."* |
+| Let an AI assistant do it | Tell it: *"Read the file AGENTS.md at https://github.com/jdmanring/fork-workbench, and set up my fork with it."* |
 | Do one task, or look up a setting | [Guide](docs/fork/guide.md) |
 | Understand an error message | [If it fails](#if-it-fails) |
 
@@ -25,7 +25,7 @@ It is a method, written down step by step, and one Python script that does the e
 - The script works on Linux and macOS, and every command is tested there.
 - Windows is untested.
 - The scheduled update on GitHub is tested only by running its steps on local repositories. It has not yet run in a real fork.
-- There is no numbered release yet. You use the newest state of `main`, which calls itself 0.1.0, the first release to come.
+- There is no numbered release yet. Use the newest state of `main`; the first release will be 0.1.0.
 
 ## When to use something else
 
@@ -119,7 +119,7 @@ Every other message is in the [runbook](docs/fork/runbook.md).
 
 ## How it works
 
-Read this diagram from left to right: upstream's new code enters on the left, and your release comes out on the right. Your own changes join from below. Each name is a branch, and each arrow copies commits to the next one. At a box in brackets, `[ merge + gates ]`, the script puts both sides together and runs your tests. The code moves on only if they pass.
+Read this diagram from left to right: upstream's new code enters on the left, and your release comes out on the right. Your own changes join from below. Each name is a branch. An arrow is a merge into the branch on its right, except the first, which copies upstream into `upstream-mirror`. At a box in brackets, `[ merge + gates ]`, the script puts both sides together and runs your tests. The code moves on only if they pass.
 
 ```
 upstream/main ──> upstream-mirror ──> [ merge + gates ] ──> integration ──> develop ──> [ merge + gates ] ──> main
@@ -164,7 +164,7 @@ These are the usual ways to lose work or to release something broken, and what t
 
 ## Why each change has its own branch
 
-Patches rot quietly. In one fork with 97 patch branches, 92 merged cleanly into upstream on the day of the last sync. After 1,260 more upstream commits, 21 did. A fork that only tests its merged branch does not notice this until someone tries to file one of those patches.
+Patches rot quietly. In one fork with 97 patch branches, 92 merged cleanly into upstream at its last sync. After upstream had moved on by about 1,260 commits, 21 still did. A fork that only tests its merged branch does not notice this until someone tries to file one of those patches.
 
 ## Limits
 
