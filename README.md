@@ -44,6 +44,8 @@ Use Fork Workbench if you change a project and want to follow its updates for a 
 
 ## Set up a fork
 
+Fork the project on its host first, with the Fork button on its page, and clone your own copy. Everything below runs inside that clone.
+
 **1. Get the workbench,** beside the clone of your fork:
 
 ```bash
@@ -100,7 +102,7 @@ python3 tooling/workbench.py status
 
 You see how many commits wait between the branches, and no `warning:`.
 
-Does your fork have changes already? [Bring them in](docs/fork/guide.md#bring-in-changes-you-already-have). If not, [make your first change](docs/fork/walkthrough.md#4-make-your-first-change).
+Does your fork already have changes of its own? Bring them in first, with [Bring in changes you already have](docs/fork/guide.md#bring-in-changes-you-already-have). If it has none, go on to [make your first change](docs/fork/walkthrough.md#4-make-your-first-change).
 
 ## If it fails
 

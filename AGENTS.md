@@ -32,6 +32,8 @@ Ask the person before you start, if you do not know it:
 
 ### 1. Check the computer and the clone
 
+`/path/to/fork` MUST be a clone of the person's own fork, not of the original project. If there is none yet, fork the project first, with the Fork button on its page, and clone that copy.
+
 ```bash
 python3 --version
 git --version
